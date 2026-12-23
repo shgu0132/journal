@@ -22,7 +22,7 @@ type Stage =
   | { name: "create" }
   | ({ name: "unlock"; header: VaultHeader } & Folder)
   | ({ name: "recovery"; header: VaultHeader } & Folder)
-  | ({ name: "rekey"; session: UnlockedVault; reason: "recovery" | "change" } & Folder)
+  | ({ name: "rekey"; session: UnlockedVault; reason: "recovery" | "change"; mode: "replace" | "add" } & Folder)
   | ({ name: "totp"; session: UnlockedVault } & Folder)
   | ({ name: "home"; session: UnlockedVault } & Folder);
 
@@ -51,7 +51,7 @@ export function App() {
     loadPlatform()
       .then(async (p) => {
         setPlatform(p);
-        const last = localStorage.getItem(LAST_VAULT);
+        const last = p.defaultFolder ?? localStorage.getItem(LAST_VAULT);
         if (!last || !(await openFolder(p, last))) setStage({ name: "welcome" });
       })
       .catch((e: Error) => setStage({ name: "welcome", error: e.message }));
@@ -132,7 +132,12 @@ export function App() {
         <RecoveryUnlock
           header={stage.header}
           onBack={() => setStage({ ...stage, name: "unlock" })}
-          onUnlocked={(session) => setStage({ name: "rekey", reason: "recovery", folder: stage.folder, fs: stage.fs, session })}
+          onUnlocked={(session) => {
+            // A browser, or a device with no key of its own yet, adds a key and keeps the others.
+            const keyHere = session.header.slots.some((s) => s.kind === "password+yubikey" && platform.canUseSlot(s));
+            const mode = platform.kind === "web" || !keyHere ? "add" : "replace";
+            setStage({ name: "rekey", reason: "recovery", mode, folder: stage.folder, fs: stage.fs, session });
+          }}
         />
       );
 
@@ -143,6 +148,8 @@ export function App() {
           session={stage.session}
           fs={stage.fs}
           reason={stage.reason}
+          mode={stage.mode}
+          {...(stage.mode === "add" && platform.canReplaceKeys ? { onSwitchMode: () => setStage({ ...stage, mode: "replace" }) } : {})}
           onDone={() => setStage({ name: "home", folder: stage.folder, fs: stage.fs, session: stage.session })}
           {...(stage.reason === "change"
             ? { onCancel: () => setStage({ name: "home", folder: stage.folder, fs: stage.fs, session: stage.session }) }
@@ -171,7 +178,9 @@ export function App() {
             localStorage.setItem(AUTO_LOCK, String(m));
           }}
           onLock={lock}
-          onChangeKeys={() => setStage({ name: "rekey", reason: "change", folder: stage.folder, fs: stage.fs, session: stage.session })}
+          onChangeKeys={() =>
+            setStage({ name: "rekey", reason: "change", mode: "replace", folder: stage.folder, fs: stage.fs, session: stage.session })
+          }
         />
       );
   }

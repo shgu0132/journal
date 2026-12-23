@@ -3,9 +3,28 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { TEMP_EXT, assertSafeRelativePath, type VaultFs } from "./fs.ts";
 
-/** VaultFs on a real directory (Node). Used by tests and tooling. */
+/** Sync clients (OneDrive) briefly lock files on Windows; retry a few times. */
+async function withRetry<T>(f: () => Promise<T>): Promise<T> {
+  let delay = 25;
+  for (let i = 0; ; i++) {
+    try {
+      return await f();
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (i >= 6 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw e;
+      await new Promise((r) => setTimeout(r, delay));
+      delay *= 2;
+    }
+  }
+}
+
+/** VaultFs on a real directory (Node). Used by the tailnet server and tests. */
 export class NodeFs implements VaultFs {
-  constructor(private readonly root: string) {}
+  private readonly root: string;
+
+  constructor(root: string) {
+    this.root = root;
+  }
 
   private abs(path: string): string {
     assertSafeRelativePath(path);
@@ -13,7 +32,8 @@ export class NodeFs implements VaultFs {
   }
 
   async readText(path: string): Promise<string> {
-    return readFile(this.abs(path), "utf8");
+    const p = this.abs(path);
+    return withRetry(() => readFile(p, "utf8"));
   }
 
   async writeTextAtomic(path: string, text: string): Promise<void> {
@@ -27,7 +47,7 @@ export class NodeFs implements VaultFs {
       await fh.close();
     }
     try {
-      await rename(tmp, target);
+      await withRetry(() => rename(tmp, target));
     } catch (e) {
       await rm(tmp, { force: true });
       throw e;
@@ -44,7 +64,8 @@ export class NodeFs implements VaultFs {
   }
 
   async remove(path: string): Promise<void> {
-    await rm(this.abs(path), { force: true });
+    const p = this.abs(path);
+    await withRetry(() => rm(p, { force: true }));
   }
 
   async exists(path: string): Promise<boolean> {

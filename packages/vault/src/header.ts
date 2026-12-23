@@ -41,6 +41,11 @@ const YubiKeySlotSchema = z.object({
   mode: z.enum(YUBIKEY_MODES),
   /** FIDO2 credential id; absent for OTP-slot challenge-response. */
   credentialId: b64.optional(),
+  /**
+   * For FIDO2: the site the credential is bound to. Absent means the desktop
+   * app; a browser slot holds its Tailscale host name (e.g. pc.tailnet.ts.net).
+   */
+  rpId: z.string().min(1).max(253).optional(),
   wrappedDek: SealedSchema,
 });
 
@@ -101,8 +106,13 @@ export interface YubiKeyEnrollment {
   mode: YubiKeyMode;
   /** Required for fido2-hmac-secret. */
   credentialId?: Bytes;
+  /** FIDO2 site the credential belongs to; omit for the desktop app. */
+  rpId?: string;
   responder: YubiKeyResponder;
 }
+
+/** Which slots the current device can use (e.g. a browser can't use desktop credentials). */
+export type SlotFilter = (slot: YubiKeySlot) => boolean;
 
 /** In-memory keys of an unlocked vault. Call `lock()` when done. */
 export interface UnlockedVault {
@@ -200,6 +210,7 @@ async function buildYubiKeySlots(enrollments: YubiKeyEnrollment[], ctx: SlotCont
       label: yk.label,
       mode: yk.mode,
       ...(yk.credentialId ? { credentialId: toBase64Url(yk.credentialId) } : {}),
+      ...(yk.rpId ? { rpId: yk.rpId } : {}),
       wrappedDek: await seal(kek, ctx.dek, slotAad(ctx.vaultId, id)),
     });
     wipe(kek);
@@ -272,9 +283,10 @@ export async function unlockWithYubiKey(
   header: VaultHeader,
   password: string,
   responder: YubiKeyResponder,
+  usable: SlotFilter = () => true,
 ): Promise<UnlockedVault> {
-  const ykSlots = header.slots.filter((s): s is YubiKeySlot => s.kind === "password+yubikey");
-  if (ykSlots.length === 0) throw new UnlockError("This vault has no YubiKey enrolled");
+  const ykSlots = header.slots.filter((s): s is YubiKeySlot => s.kind === "password+yubikey" && usable(s));
+  if (ykSlots.length === 0) throw new UnlockError("No YubiKey is set up for this device yet.");
   const salt = fromBase64Url(header.kdf.salt);
   const pwKey = await argon2(password, salt, header.kdf);
   let responded = false;
@@ -404,6 +416,39 @@ export async function replaceYubiKeySlots(
       dek: session.dek,
     });
     h.slots = [...ykSlots, ...h.slots.filter((s) => s.kind === "recovery")];
+    return await resign(session, h);
+  } finally {
+    wipe(pwKey);
+  }
+}
+
+/**
+ * Add YubiKey slots and keep every existing one, e.g. to set up a browser
+ * while the desktop keys keep working. The password can't be checked here
+ * (that needs a key response), so the new slots open with whatever the user
+ * typed; the UI asks for it twice.
+ */
+export async function addYubiKeySlots(
+  session: UnlockedVault,
+  password: string,
+  yubikeys: YubiKeyEnrollment[],
+): Promise<VaultHeader> {
+  if (password.length < 10) throw new Error("Password must be at least 10 characters");
+  if (yubikeys.length < 1) throw new Error("Enroll at least one YubiKey");
+  const h = unsignedOf(session.header);
+  const salt = fromBase64Url(h.kdf.salt);
+  const pwKey = await argon2(password, salt, h.kdf);
+  try {
+    const added = await buildYubiKeySlots(yubikeys, {
+      pwKey,
+      salt,
+      challenge: fromBase64Url(h.yubikeyChallenge),
+      vaultId: h.vaultId,
+      dek: session.dek,
+    });
+    const recovery = h.slots.filter((s) => s.kind === "recovery");
+    const keys = h.slots.filter((s) => s.kind !== "recovery");
+    h.slots = [...keys, ...added, ...recovery];
     return await resign(session, h);
   } finally {
     wipe(pwKey);

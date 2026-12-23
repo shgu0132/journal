@@ -40,15 +40,19 @@ async function lockKey(vault: UnlockedVault) {
 
 export class DeviceLocks {
   private openedAt: string | null = null;
+  private readonly fs: VaultFs;
+  private readonly vault: UnlockedVault;
+  readonly deviceId: string;
+  private readonly label: string;
+  private readonly now: () => Date;
 
-  constructor(
-    private readonly fs: VaultFs,
-    private readonly vault: UnlockedVault,
-    readonly deviceId: string,
-    private readonly label: string,
-    private readonly now: () => Date = () => new Date(),
-  ) {
+  constructor(fs: VaultFs, vault: UnlockedVault, deviceId: string, label: string, now: () => Date = () => new Date()) {
     if (!DEVICE_ID.test(deviceId)) throw new Error("Invalid device id");
+    this.fs = fs;
+    this.vault = vault;
+    this.deviceId = deviceId;
+    this.label = label;
+    this.now = now;
   }
 
   /** Write or refresh this device's lock. */

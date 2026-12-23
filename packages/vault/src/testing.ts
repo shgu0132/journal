@@ -9,7 +9,10 @@ import type { YubiKeyMode, YubiKeyResponder } from "./header.ts";
 export class FakeYubiKey implements YubiKeyResponder {
   readonly secret: Bytes = randomBytes(32);
   readonly credentialId: Bytes = randomBytes(16);
-  constructor(readonly mode: YubiKeyMode = "otp-hmac-sha1") {}
+  readonly mode: YubiKeyMode;
+  constructor(mode: YubiKeyMode = "otp-hmac-sha1") {
+    this.mode = mode;
+  }
 
   async respond(input: { challenge: Bytes; mode: YubiKeyMode; credentialIds: Bytes[] }) {
     if (input.mode !== this.mode) throw new Error("No key of this kind present");

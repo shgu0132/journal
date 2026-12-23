@@ -5,6 +5,7 @@ import {
   TamperedHeaderError,
   UnlockError,
   VaultFolderError,
+  addYubiKeySlots,
   createVault,
   getTotpSecret,
   initVaultFolder,
@@ -15,6 +16,7 @@ import {
   setTotpSecret,
   unlockWithRecoveryKey,
   unlockWithYubiKey,
+  type SlotFilter,
 } from "./index.ts";
 import { FakeYubiKey } from "./testing.ts";
 
@@ -128,5 +130,36 @@ describe("setup with responses collected up front", () => {
     const cancelled = { respond: async () => Promise.reject(new Error("Cancelled.")) };
     await expect(unlockWithYubiKey(session.header, PW, cancelled)).rejects.toThrow("Cancelled.");
     void primary;
+  });
+});
+
+describe("adding a browser's key alongside the desktop keys", () => {
+  it("keeps every existing key and opens with either, filtered per device", async () => {
+    const { primary, backup, recoveryKey, session } = await fresh();
+    const browserKey = new FakeYubiKey("fido2-hmac-secret");
+    const host = "lenovo.tail1234.ts.net";
+
+    // In the browser: unlock with the recovery key, then add this site's key.
+    const recovered = await unlockWithRecoveryKey(session.header, recoveryKey);
+    const header = await addYubiKeySlots(recovered, PW, [{ ...browserKey.enrollment("Browser key"), rpId: host }]);
+    expect(header.slots.map((s) => s.kind)).toEqual(["password+yubikey", "password+yubikey", "password+yubikey", "recovery"]);
+    expect(header.slots.filter((s) => s.kind === "password+yubikey").map((s) => s.rpId)).toEqual([undefined, undefined, host]);
+
+    const desktopOnly: SlotFilter = (s) => !s.rpId;
+    const thisBrowser: SlotFilter = (s) => s.rpId === host;
+    for (const k of [primary, backup]) {
+      expect((await unlockWithYubiKey(header, PW, k, desktopOnly)).entryKey).toEqual(session.entryKey);
+    }
+    expect((await unlockWithYubiKey(header, PW, browserKey, thisBrowser)).entryKey).toEqual(session.entryKey);
+    // The browser key isn't offered to the desktop, and vice versa.
+    await expect(unlockWithYubiKey(header, PW, browserKey, desktopOnly)).rejects.toBeInstanceOf(UnlockError);
+    await expect(unlockWithYubiKey(header, PW, primary, thisBrowser)).rejects.toBeInstanceOf(UnlockError);
+  });
+
+  it("says when no key is set up for this device", async () => {
+    const { primary, session } = await fresh();
+    await expect(unlockWithYubiKey(session.header, PW, primary, (s) => s.rpId === "elsewhere")).rejects.toThrow(
+      /No YubiKey is set up for this device/,
+    );
   });
 });

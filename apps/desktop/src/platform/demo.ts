@@ -1,6 +1,6 @@
 import { MemoryFs } from "@journal/vault";
 import { FakeYubiKey } from "@journal/vault/testing";
-import type { Platform } from "./types.ts";
+import { desktopSlots, type Platform } from "./types.ts";
 
 /**
  * In-browser preview for UI work (`npm run dev` without Tauri). Software
@@ -16,6 +16,9 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const demoPlatform: Platform = {
   kind: "demo",
+  supportsOtp: true,
+  canReplaceKeys: true,
+  canUseSlot: desktopSlots,
   async pickFolder() {
     return "Demo/OneDrive/Journal";
   },

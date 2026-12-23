@@ -85,6 +85,7 @@ export function OpenJournal({
         onAutoLockChange={onAutoLockChange}
         onBack={() => setView("journal")}
         onChangeKeys={onChangeKeys}
+        canChangeKeys={platform.canReplaceKeys}
       />
     );
   }

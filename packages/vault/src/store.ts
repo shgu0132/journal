@@ -40,9 +40,11 @@ export interface LoadResult {
 }
 
 export class EntryConflictError extends Error {
-  constructor(readonly onDisk: Entry | null) {
+  readonly onDisk: Entry | null;
+  constructor(onDisk: Entry | null) {
     super(onDisk ? "This entry was changed on another device." : "This entry was deleted on another device.");
     this.name = "EntryConflictError";
+    this.onDisk = onDisk;
   }
 }
 
@@ -62,11 +64,15 @@ const byDateDesc = (a: Entry, b: Entry) =>
   b.entryDate.localeCompare(a.entryDate) || b.createdAt.localeCompare(a.createdAt);
 
 export class FileEntryStore implements EntryStore {
-  constructor(
-    private readonly fs: VaultFs,
-    private readonly vault: UnlockedVault,
-    private readonly now: () => Date = () => new Date(),
-  ) {}
+  private readonly fs: VaultFs;
+  private readonly vault: UnlockedVault;
+  private readonly now: () => Date;
+
+  constructor(fs: VaultFs, vault: UnlockedVault, now: () => Date = () => new Date()) {
+    this.fs = fs;
+    this.vault = vault;
+    this.now = now;
+  }
 
   private async readFile(fileName: string, id: string): Promise<Entry> {
     return decryptEntry(this.vault, await this.fs.readText(path(fileName)), id);

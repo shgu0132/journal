@@ -56,6 +56,8 @@ export interface EnrolledKey {
   label: string;
   mode: YubiKeyMode;
   credentialId?: Bytes;
+  /** FIDO2 site (browser enrollments only). */
+  rpId?: string;
   response: Bytes;
 }
 
@@ -64,6 +66,7 @@ export function toEnrollments(keys: EnrolledKey[]): YubiKeyEnrollment[] {
     label: k.label,
     mode: k.mode,
     ...(k.credentialId ? { credentialId: k.credentialId } : {}),
+    ...(k.rpId ? { rpId: k.rpId } : {}),
     responder: { respond: async () => ({ response: k.response.slice() }) },
   }));
 }
@@ -77,7 +80,7 @@ export function describeKeyError(e: unknown): string {
 const MODE_TEXT: Record<YubiKeyMode, { name: string; detail: string }> = {
   "fido2-hmac-secret": {
     name: "Security key (FIDO2)",
-    detail: "Works out of the box. Windows asks for the key's PIN and a touch.",
+    detail: "Works out of the box. You'll be asked for the key's PIN and a touch.",
   },
   "otp-hmac-sha1": {
     name: "Challenge-response",
@@ -126,7 +129,8 @@ export function KeysEditor({
         setError("Unplug it and plug in a different YubiKey.");
         return;
       }
-      onChange([...keys, { label, mode, response, ...(credentialId ? { credentialId } : {}) }]);
+      const rpId = mode === "fido2-hmac-secret" ? platform.fido2RpId : undefined;
+      onChange([...keys, { label, mode, response, ...(credentialId ? { credentialId } : {}), ...(rpId ? { rpId } : {}) }]);
       setDisc({ state: "done", text: `${label} added. You can unplug it.` });
     } catch (e) {
       setDisc({ state: "failed", text: "The key wasn't added." });
@@ -154,7 +158,7 @@ export function KeysEditor({
 
       <fieldset className="flex flex-col gap-2" disabled={busy}>
         <legend className="mb-2 font-medium">How should this key unlock the journal?</legend>
-        {(Object.keys(MODE_TEXT) as YubiKeyMode[]).map((m) => (
+        {(Object.keys(MODE_TEXT) as YubiKeyMode[]).filter((m) => platform.supportsOtp || m !== "otp-hmac-sha1").map((m) => (
           <label
             key={m}
             className={`flex cursor-pointer gap-3 rounded-lg border px-4 py-3 ${mode === m ? "border-brass bg-sheet" : "border-hair"}`}

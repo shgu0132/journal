@@ -4,6 +4,7 @@ import {
   UnlockError,
   TamperedHeaderError,
   getTotpSecret,
+  addYubiKeySlots,
   replaceYubiKeySlots,
   saveVaultHeader,
   unlockWithRecoveryKey,
@@ -44,6 +45,7 @@ export function Unlock({
 }) {
   const [password, setPassword] = useState("");
   const [waiting, setWaiting] = useState(false);
+  const hasKeyHere = header.slots.some((s) => s.kind === "password+yubikey" && platform.canUseSlot(s));
   const [error, setError] = useState<string | null>(null);
 
   async function submit(e: FormEvent) {
@@ -53,7 +55,7 @@ export function Unlock({
     // Let the disc paint before the password hashing takes the thread.
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
     try {
-      const session = await unlockWithYubiKey(header, password, platform.responder);
+      const session = await unlockWithYubiKey(header, password, platform.responder, platform.canUseSlot);
       setPassword("");
       onUnlocked(session);
     } catch (err) {
@@ -71,6 +73,19 @@ export function Unlock({
   return (
     <Frame>
       <ScreenTitle title="Welcome back" lead={<>Opening {folderName(folder)}.</>} />
+      {!hasKeyHere && (
+        <div className="mb-8">
+          <Notice>
+            No YubiKey is set up for {platform.kind === "web" ? "this browser" : "this app"} yet. Use your recovery key once to add it; your other keys
+            keep working.
+            <span className="mt-2 block">
+              <Button variant="link" onClick={onUseRecovery}>
+                Set up {platform.kind === "web" ? "this browser" : "this app"}
+              </Button>
+            </span>
+          </Notice>
+        </div>
+      )}
       <form onSubmit={submit} className="flex flex-col gap-6">
         <Field
           label="Password"
@@ -96,9 +111,11 @@ export function Unlock({
         <Button variant="link" onClick={onUseRecovery}>
           Use recovery key
         </Button>
-        <Button variant="link" onClick={onSwitchFolder}>
-          Open a different journal
-        </Button>
+        {platform.kind !== "web" && (
+          <Button variant="link" onClick={onSwitchFolder}>
+            Open a different journal
+          </Button>
+        )}
       </div>
     </Frame>
   );
@@ -164,6 +181,8 @@ export function Rekey({
   session,
   fs,
   reason,
+  mode = "replace",
+  onSwitchMode,
   onDone,
   onCancel,
 }: {
@@ -171,6 +190,9 @@ export function Rekey({
   session: UnlockedVault;
   fs: VaultFs;
   reason: "recovery" | "change";
+  /** "add" keeps the existing keys (setting up a browser); "replace" swaps them all. */
+  mode?: "replace" | "add";
+  onSwitchMode?: () => void;
   onDone: () => void;
   onCancel?: () => void;
 }) {
@@ -185,7 +207,8 @@ export function Rekey({
     setBusy(true);
     setError(null);
     try {
-      await saveVaultHeader(fs, await replaceYubiKeySlots(session, password, toEnrollments(keys)));
+      const change = mode === "add" ? addYubiKeySlots : replaceYubiKeySlots;
+      await saveVaultHeader(fs, await change(session, password, toEnrollments(keys)));
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't save the new password and keys.");
@@ -196,13 +219,31 @@ export function Rekey({
   return (
     <main className="mx-auto w-full max-w-[34rem] px-6 py-12">
       <ScreenTitle
-        title={reason === "recovery" ? "Set a new password and keys" : "Change password or keys"}
-        lead="Your current keys stop working once you save. Add every key you want to keep, including your backup."
+        title={mode === "add" ? "Add your YubiKey here" : reason === "recovery" ? "Set a new password and keys" : "Change password or keys"}
+        lead={
+          mode === "add"
+            ? "Type your journal password, then add your YubiKey. Your desktop keys keep working."
+            : "Your current keys stop working once you save. Add every key you want to keep, including your backup."
+        }
       />
       <div className="flex flex-col gap-10">
-        <PasswordFields value={password} onChange={setPassword} confirm={confirm} onConfirm={setConfirm} label="New password" />
+        <PasswordFields
+          value={password}
+          onChange={setPassword}
+          confirm={confirm}
+          onConfirm={setConfirm}
+          label={mode === "add" ? "Journal password" : "New password"}
+        />
         <KeysEditor platform={platform} challenge={challenge} keys={keys} onChange={setKeys} />
         {error && <Notice tone="alarm">{error}</Notice>}
+        {mode === "add" && onSwitchMode && (
+          <p className="text-step--1 text-quiet">
+            Forgot the password or lost every key?{" "}
+            <Button variant="link" onClick={onSwitchMode}>
+              Reset the password and all keys instead
+            </Button>
+          </p>
+        )}
         <div className="flex flex-wrap gap-3 border-t border-hair pt-6">
           {onCancel && (
             <Button onClick={onCancel} disabled={busy}>

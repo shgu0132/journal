@@ -13,12 +13,14 @@ export function Settings({
   onAutoLockChange,
   onBack,
   onChangeKeys,
+  canChangeKeys,
 }: {
   session: UnlockedVault;
   fs: VaultFs;
   autoLockMinutes: number;
   onAutoLockChange: (m: number) => void;
   onBack: () => void;
+  canChangeKeys: boolean;
   onChangeKeys: () => void;
 }) {
   const [settingUpCode, setSettingUpCode] = useState(false);
@@ -58,9 +60,13 @@ export function Settings({
             <Notice tone="alarm">Add a backup key so losing one doesn't lock you out.</Notice>
           </div>
         )}
-        <Button className="mt-4" onClick={onChangeKeys}>
-          Change password or keys
-        </Button>
+        {canChangeKeys ? (
+          <Button className="mt-4" onClick={onChangeKeys}>
+            Change password or keys
+          </Button>
+        ) : (
+          <p className="mt-4 text-step--1 text-quiet">Change your password or keys from the desktop app, which can enroll every kind of key.</p>
+        )}
       </section>
 
       <section aria-labelledby="sec-code" className="border-t border-hair py-6">

@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Bytes } from "@journal/crypto";
 import type { VaultFs } from "@journal/vault";
-import { KeyError, type Platform } from "./types.ts";
+import { KeyError, desktopSlots, type Platform } from "./types.ts";
 
 const bytes = (a: number[]): Bytes => new Uint8Array(a);
 const arr = (b: Uint8Array): number[] => Array.from(b);
@@ -46,6 +46,9 @@ class TauriFs implements VaultFs {
 
 export const tauriPlatform: Platform = {
   kind: "tauri",
+  supportsOtp: true,
+  canReplaceKeys: true,
+  canUseSlot: desktopSlots,
   async pickFolder() {
     const picked = await open({ directory: true, multiple: false, title: "Choose a folder for your journal" });
     return typeof picked === "string" ? picked : null;
