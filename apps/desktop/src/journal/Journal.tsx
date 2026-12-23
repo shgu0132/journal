@@ -1,23 +1,41 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Entry } from "@journal/shared";
 import type { DeviceLock, EntryStore, LoadResult } from "@journal/vault";
 import { Button, Notice } from "../ui/controls.tsx";
+import { IconCalendar, IconInsights, IconJournal, IconLock, IconPlus, IconSearch, IconShield } from "../ui/icons.tsx";
+import { CalendarView } from "./CalendarView.tsx";
 import { ConflictReview } from "./ConflictReview.tsx";
+import { dayKeyOf } from "./dates.ts";
 import { EntryEditor } from "./EntryEditor.tsx";
-import { preview } from "./doc.ts";
+import { InsightsView } from "./InsightsView.tsx";
+import { tagCounts } from "./search.ts";
+import { SearchView } from "./SearchView.tsx";
+import { Timeline, type TimelineFilter } from "./Timeline.tsx";
+
+type View = "journal" | "calendar" | "search" | "insights";
 
 /** The open editor. `key` changes only when the user opens something, never on save. */
-type Open = { key: number; entry: Entry | null; id: string | null } | null;
+type Open = { key: number; entry: Entry | null; id: string | null; newDay: string } | null;
 
 /** Same order as the store: entry date, then creation time. Saving never moves an entry. */
 const byDateDesc = (a: Entry, b: Entry) => b.entryDate.localeCompare(a.entryDate) || b.createdAt.localeCompare(a.createdAt);
-const monthOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "long", year: "numeric" });
-const dayOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
 
 function minutesAgo(iso: string): string {
   const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
   return m === 0 ? "just now" : m === 1 ? "a minute ago" : `${m} minutes ago`;
 }
+
+const NAV: { view: View; label: string; icon: ReactNode }[] = [
+  { view: "journal", label: "Journal", icon: <IconJournal /> },
+  { view: "calendar", label: "Calendar", icon: <IconCalendar /> },
+  { view: "search", label: "Search", icon: <IconSearch /> },
+  { view: "insights", label: "Insights", icon: <IconInsights /> },
+];
+
+const typingIn = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
+
+const railItem = "flex min-h-11 w-full items-center justify-center gap-3 rounded-lg transition-colors lg:justify-start lg:px-3";
 
 export function Journal({
   store,
@@ -33,8 +51,21 @@ export function Journal({
   const [data, setData] = useState<LoadResult | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [open, setOpen] = useState<Open>(null);
-  const openEditor = (entry: Entry | null) => setOpen((o) => ({ key: (o?.key ?? 0) + 1, entry, id: entry?.id ?? null }));
   const [reviewing, setReviewing] = useState(false);
+  const [view, setView] = useState<View>("journal");
+  const [filter, setFilter] = useState<TimelineFilter>("all");
+  const today = dayKeyOf(new Date());
+  const [calDay, setCalDay] = useState(today);
+  const [calMonth, setCalMonth] = useState(today.slice(0, 8) + "01");
+  const [query, setQuery] = useState("");
+  const [focusMode, setFocusMode] = useState(false);
+
+  const openEditor = (entry: Entry | null, newDay = dayKeyOf(new Date())) =>
+    setOpen((o) => ({ key: (o?.key ?? 0) + 1, entry, id: entry?.id ?? null, newDay }));
+  const closeEditor = () => {
+    setOpen(null);
+    setFocusMode(false);
+  };
 
   const reload = useCallback(async () => {
     try {
@@ -57,6 +88,23 @@ export function Journal({
     };
   }, [reload]);
 
+  // "/" searches, "n" starts an entry, Escape leaves focus mode.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && focusMode) return setFocusMode(false);
+      if (e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target)) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        setView("search");
+      } else if (e.key === "n") {
+        e.preventDefault();
+        openEditor(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusMode]);
+
   // A save updates the list; it only marks the entry as open if it came from
   // the editor that's still showing (a new entry just got its id).
   const upsert = (e: Entry, fromKey: number) => {
@@ -70,138 +118,218 @@ export function Journal({
   const removeLocal = (id: string) => {
     setData((d) => d && { ...d, entries: d.entries.filter((x) => x.id !== id) });
     setOpen((o) => (o?.id === id ? null : o));
+    setFocusMode(false);
   };
 
-  if (reviewing && data && data.conflicts.length > 0) {
-    return (
-      <ConflictReview
-        store={store}
-        conflicts={data.conflicts}
-        onBack={() => setReviewing(false)}
-        onResolved={async () => {
-          await reload();
-        }}
-      />
-    );
-  }
-
   const entries = data?.entries ?? [];
-  const editing = open !== null;
+  const suggestions = useMemo(() => tagCounts(entries).map((t) => t.tag), [entries]);
 
-  // Group the list by month.
-  const groups: { month: string; items: Entry[] }[] = [];
-  for (const e of entries) {
-    const m = monthOf(e.entryDate);
-    const g = groups.at(-1);
-    if (g && g.month === m) g.items.push(e);
-    else groups.push({ month: m, items: [e] });
+  if (reviewing && data && data.conflicts.length > 0) {
+    return <ConflictReview store={store} conflicts={data.conflicts} onBack={() => setReviewing(false)} onResolved={reload} />;
   }
+
+  const editing = open !== null;
+  const wide = view === "insights" && !editing;
+  const go = (v: View) => {
+    setView(v);
+    if (v === "insights") closeEditor();
+  };
+  const openId = open?.id ?? null;
+  const openEntry = (e: Entry) => openId !== e.id && openEditor(e);
+
+  const notices = (otherDevices.length > 0 || (data && (data.conflicts.length > 0 || data.unreadable.length > 0)) || loadError) && (
+    <div className="flex flex-col gap-2 border-b border-hair px-5 py-3">
+      {loadError && <Notice tone="alarm">{loadError}</Notice>}
+      {otherDevices.map((d) => (
+        <Notice key={d.deviceId}>
+          Also open on {d.label} (active {minutesAgo(d.heartbeatAt)}). If you edit the same entry in both places, you'll be asked which version to keep.
+        </Notice>
+      ))}
+      {data && data.conflicts.length > 0 && (
+        <Notice tone="alarm">
+          {data.conflicts.length === 1 ? "One entry has" : `${data.conflicts.length} entries have`} two versions, from edits on different devices.{" "}
+          <Button variant="link" onClick={() => setReviewing(true)}>
+            Choose versions
+          </Button>
+        </Notice>
+      )}
+      {data && data.unreadable.length > 0 && (
+        <Notice tone="alarm">
+          {data.unreadable.length === 1 ? "One file" : `${data.unreadable.length} files`} in the entries folder can't be read and{" "}
+          {data.unreadable.length === 1 ? "is" : "are"} left untouched: {data.unreadable.map((u) => u.fileName).join(", ")}.
+        </Notice>
+      )}
+    </div>
+  );
+
+  const list = (() => {
+    switch (view) {
+      case "journal":
+        return (
+          <Timeline
+            entries={entries}
+            loading={data === null && !loadError}
+            filter={filter}
+            onFilter={setFilter}
+            openId={openId}
+            onOpen={openEntry}
+            onNew={() => openEditor(null)}
+          />
+        );
+      case "calendar":
+        return (
+          <CalendarView
+            entries={entries}
+            month={calMonth}
+            onMonth={setCalMonth}
+            day={calDay}
+            onDay={setCalDay}
+            openId={openId}
+            onOpen={openEntry}
+            onNewOnDay={(d) => openEditor(null, d)}
+          />
+        );
+      case "search":
+        return <SearchView entries={entries} query={query} onQuery={setQuery} openId={openId} onOpen={openEntry} />;
+      case "insights":
+        return (
+          <InsightsView
+            entries={entries}
+            onPickDay={(d) => {
+              setCalDay(d);
+              setCalMonth(d.slice(0, 8) + "01");
+              setView("calendar");
+            }}
+          />
+        );
+    }
+  })();
 
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex items-center justify-between gap-3 border-b border-hair px-5 py-3">
-        <p className="font-serif text-step-1">Journal</p>
-        <nav className="flex items-center gap-2" aria-label="Journal">
-          <div className="hidden md:block">
-            <Button variant="primary" onClick={() => openEditor(null)}>
-              New entry
-            </Button>
+    <div className="flex h-full">
+      {/* Desktop and tablet: a rail of views. Labels from 1024px, icons only below. */}
+      {!focusMode && (
+        <nav aria-label="Journal" className="hidden w-[4.5rem] shrink-0 flex-col border-r border-hair px-2 py-4 md:flex lg:w-56 lg:px-3">
+          <p className="mb-6 hidden px-3 font-serif text-step-2 lg:block" style={{ fontVariationSettings: '"opsz" 36' }}>
+            Journal
+          </p>
+          <button
+            type="button"
+            onClick={() => openEditor(null)}
+            aria-label="New entry"
+            title="New entry (N)"
+            className="mb-5 flex min-h-11 items-center justify-center gap-2 rounded-lg bg-brass font-medium text-on-brass hover:bg-brass-deep hover:text-sheet lg:justify-start lg:px-3"
+          >
+            <IconPlus />
+            <span className="hidden lg:inline">New entry</span>
+          </button>
+          <ul className="flex flex-col gap-1">
+            {NAV.map((n) => (
+              <li key={n.view}>
+                <button
+                  type="button"
+                  onClick={() => go(n.view)}
+                  aria-current={view === n.view ? "page" : undefined}
+                  aria-label={n.label}
+                  title={n.view === "search" ? "Search (/)" : n.label}
+                  className={`${railItem} ${view === n.view ? "bg-sheet font-medium text-ink" : "text-quiet hover:bg-sheet hover:text-ink"}`}
+                >
+                  {n.icon}
+                  <span className="hidden lg:inline">{n.label}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-auto flex flex-col gap-1">
+            <button type="button" onClick={onOpenSettings} aria-label="Security" title="Security" className={`${railItem} text-quiet hover:bg-sheet hover:text-ink`}>
+              <IconShield />
+              <span className="hidden lg:inline">Security</span>
+            </button>
+            <button type="button" onClick={onLock} aria-label="Lock" title="Lock" className={`${railItem} text-quiet hover:bg-sheet hover:text-ink`}>
+              <IconLock />
+              <span className="hidden lg:inline">Lock</span>
+            </button>
           </div>
-          <Button onClick={onOpenSettings}>Security</Button>
-          <Button onClick={onLock}>Lock</Button>
         </nav>
-      </header>
-
-      {(otherDevices.length > 0 || (data && (data.conflicts.length > 0 || data.unreadable.length > 0)) || loadError) && (
-        <div className="flex flex-col gap-2 border-b border-hair px-5 py-3">
-          {loadError && <Notice tone="alarm">{loadError}</Notice>}
-          {otherDevices.map((d) => (
-            <Notice key={d.deviceId}>
-              Also open on {d.label} (active {minutesAgo(d.heartbeatAt)}). If you edit the same entry in both places, you'll be asked which version to keep.
-            </Notice>
-          ))}
-          {data && data.conflicts.length > 0 && (
-            <Notice tone="alarm">
-              {data.conflicts.length === 1 ? "One entry was" : `${data.conflicts.length} entries were`} edited on two devices at once.{" "}
-              <Button variant="link" onClick={() => setReviewing(true)}>
-                Choose versions
-              </Button>
-            </Notice>
-          )}
-          {data && data.unreadable.length > 0 && (
-            <Notice tone="alarm">
-              {data.unreadable.length === 1 ? "One file" : `${data.unreadable.length} files`} in the entries folder can't be read and{" "}
-              {data.unreadable.length === 1 ? "is" : "are"} left untouched: {data.unreadable.map((u) => u.fileName).join(", ")}.
-            </Notice>
-          )}
-        </div>
       )}
 
-      <div className="grid min-h-0 flex-1 md:grid-cols-[20rem_1fr]">
-        <nav aria-label="Entries" className={`overflow-y-auto border-hair md:block md:border-r ${editing ? "hidden" : "block"}`}>
-          {data === null && !loadError && <p className="px-5 py-6 text-quiet">Opening entries…</p>}
-          {data && entries.length === 0 && (
-            <div className="px-5 py-10">
-              <p className="font-serif text-step-1">Nothing here yet.</p>
-              <p className="mt-2 text-quiet">Start with how today felt, or one thing you noticed about yourself.</p>
-              <Button variant="primary" className="mt-5" onClick={() => openEditor(null)}>
-                Write the first entry
-              </Button>
-            </div>
-          )}
-          {groups.map((g) => (
-            <section key={g.month} aria-label={g.month}>
-              <h2 className="sticky top-0 bg-mist px-5 pt-5 pb-2 font-serif text-quiet">{g.month}</h2>
-              <ul>
-                {g.items.map((e) => (
-                  <li key={e.id}>
-                    <button
-                      type="button"
-                      onClick={() => open?.id !== e.id && openEditor(e)}
-                      aria-current={open?.id === e.id ? "true" : undefined}
-                      className={`flex w-full gap-4 px-5 py-3 text-left hover:bg-sheet ${open?.id === e.id ? "bg-sheet" : ""}`}
-                    >
-                      <span className="w-12 shrink-0 pt-0.5 text-step--1 text-quiet tabular-nums">{dayOf(e.entryDate)}</span>
-                      <span className="min-w-0">
-                        <span className="block truncate font-medium">{e.title || "Untitled"}</span>
-                        <span className="line-clamp-2 text-step--1 text-quiet">{preview(e.body) || "No text yet"}</span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </nav>
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Phones: title bar, hidden while writing. */}
+        {!editing && (
+          <header className="flex min-h-14 items-center gap-1 border-b border-hair pr-2 pl-5 md:hidden">
+            <h1 className="flex-1 font-serif text-step-1">{NAV.find((n) => n.view === view)!.label}</h1>
+            <button type="button" onClick={onOpenSettings} aria-label="Security" className="grid size-11 place-items-center rounded-lg text-quiet hover:text-ink">
+              <IconShield />
+            </button>
+            <button type="button" onClick={onLock} aria-label="Lock" className="grid size-11 place-items-center rounded-lg text-quiet hover:text-ink">
+              <IconLock />
+            </button>
+          </header>
+        )}
 
-        <div className={`min-h-0 overflow-y-auto ${editing ? "block" : "hidden md:block"}`}>
-          {open ? (
-            <EntryEditor
-              key={open.key}
-              store={store}
-              entry={open.entry}
-              onSaved={(e) => upsert(e, open.key)}
-              onDeleted={removeLocal}
-              onBack={() => setOpen(null)}
-            />
-          ) : (
-            <div className="hidden h-full place-items-center px-10 text-center text-quiet md:grid">
-              <p className="max-w-xs font-serif text-step-1">Choose an entry, or start a new one.</p>
+        {!focusMode && notices}
+
+        <div className={`grid min-h-0 flex-1 ${wide || focusMode ? "" : "md:grid-cols-[18rem_1fr] lg:grid-cols-[22rem_1fr]"}`}>
+          {!focusMode && (
+            <div className={`min-h-0 overflow-y-auto ${wide ? "" : "md:border-r md:border-hair"} ${editing ? "hidden md:block" : "block"}`}>{list}</div>
+          )}
+          {!wide && (
+            <div className={`min-h-0 overflow-y-auto ${editing ? "block" : "hidden md:block"}`}>
+              {open ? (
+                <EntryEditor
+                  key={open.key}
+                  store={store}
+                  entry={open.entry}
+                  newDay={open.newDay}
+                  tagSuggestions={suggestions}
+                  focusMode={focusMode}
+                  onToggleFocus={() => setFocusMode((f) => !f)}
+                  onSaved={(e) => upsert(e, open.key)}
+                  onDeleted={removeLocal}
+                  onParked={reload}
+                  onBack={closeEditor}
+                />
+              ) : (
+                <div className="hidden h-full place-items-center px-10 text-center md:grid">
+                  <div>
+                    <p className="max-w-xs font-serif text-step-1 text-quiet">Choose an entry, or start a new one.</p>
+                    <Button variant="primary" className="mt-5" onClick={() => openEditor(null)}>
+                      New entry
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
+
+        {/* Phones: views along the bottom. */}
+        {!editing && (
+          <nav aria-label="Views" className="grid grid-cols-4 border-t border-hair bg-mist md:hidden">
+            {NAV.map((n) => (
+              <button
+                key={n.view}
+                type="button"
+                onClick={() => go(n.view)}
+                aria-current={view === n.view ? "page" : undefined}
+                className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[0.7rem] font-medium ${view === n.view ? "text-ink" : "text-quiet"}`}
+              >
+                {n.icon}
+                {n.label}
+              </button>
+            ))}
+          </nav>
+        )}
       </div>
 
-      {!editing && (
+      {!editing && (view === "journal" || view === "calendar") && (
         <button
           type="button"
           aria-label="New entry"
-          onClick={() => openEditor(null)}
-          className="fixed right-5 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] grid size-14 place-items-center rounded-full bg-brass text-on-brass shadow-lg md:hidden"
+          onClick={() => openEditor(null, view === "calendar" ? calDay : undefined)}
+          className="fixed right-5 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] grid size-14 place-items-center rounded-full bg-brass text-on-brass shadow-lg md:hidden"
         >
-          <svg viewBox="0 0 24 24" className="size-6" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
+          <IconPlus className="size-6" />
         </button>
       )}
     </div>

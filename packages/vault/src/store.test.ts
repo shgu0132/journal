@@ -187,3 +187,34 @@ describe("device locks", () => {
     expect((await b.others()).map((l) => l.label)).toEqual(["Lenovo laptop"]);
   });
 });
+
+describe("keeping unsaved text", () => {
+  it("parks a draft that lost a race as a conflict copy, then resolves it", async () => {
+    const mine = await laptop.store.create(note("Shared", "first"));
+    await browser.store.save({ ...mine, body: note("", "from the browser").body });
+    const draft = { ...mine, body: note("", "typed on the laptop").body };
+    await expect(laptop.store.save(draft)).rejects.toBeInstanceOf(EntryConflictError);
+
+    await laptop.store.keepAsCopy(draft);
+    const { entries, conflicts } = await laptop.store.load();
+    expect(entries).toHaveLength(1);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]!.copies[0]!.fileName).toMatch(new RegExp(`^${mine.id}-unsaved-\\d{8}t\\d{6}z\\.jenc$`));
+    expect(JSON.stringify(conflicts[0]!.copies[0]!.entry.body)).toContain("typed on the laptop");
+
+    await laptop.store.resolveConflict(conflicts[0]!, conflicts[0]!.copies[0]!.entry);
+    const after = await laptop.store.load();
+    expect(after.conflicts).toHaveLength(0);
+    expect(JSON.stringify(after.entries[0]!.body)).toContain("typed on the laptop");
+  });
+
+  it("brings back an entry deleted elsewhere when its copy is kept", async () => {
+    const e = await laptop.store.create(note("Gone"));
+    await browser.store.delete(e.id, e.version);
+    await laptop.store.keepAsCopy({ ...e, title: "Gone, but kept" });
+    const { conflicts } = await laptop.store.load();
+    expect(conflicts[0]!.current).toBeNull();
+    await laptop.store.resolveConflict(conflicts[0]!, conflicts[0]!.copies[0]!.entry);
+    expect((await laptop.store.load()).entries.map((x) => x.title)).toEqual(["Gone, but kept"]);
+  });
+});

@@ -25,6 +25,7 @@
   --color-alarm: #a3402f;
   --color-calm: #3f7a5c;
 
+
   /* Type scale: 1.25 ratio from a 17px base. */
   --text-step--1: 0.85rem;
   --text-step-0: 1.0625rem;
@@ -32,6 +33,18 @@
   --text-step-2: 1.66rem;
   --text-step-3: 2.07rem;
   --text-step-4: 2.6rem;
+}
+
+/* Used from inline styles only, so they live outside @theme (which drops unused colours). */
+:root {
+  /* Mood, unpleasant to pleasant: slate blue, grey midpoint, ochre. Darkest at the poles (OKLab L .47 to .78). */
+  --color-mood-1: #36607f;
+  --color-mood-2: #5d84a0;
+  --color-mood-3: #8ea7b8;
+  --color-mood-4: #b3b7b5;
+  --color-mood-5: #c2a17a;
+  --color-mood-6: #ad7f48;
+  --color-mood-7: #8a5a26;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -46,6 +59,14 @@
     --color-on-brass: #1e1608;
     --color-alarm: #e07a66;
     --color-calm: #7cc39c;
+    /* Dark mode: brightest at the poles, the midpoint closest to the surface. */
+    --color-mood-1: #9cc3e3;
+    --color-mood-2: #7ea2bd;
+    --color-mood-3: #62798a;
+    --color-mood-4: #5c6462;
+    --color-mood-5: #8a7457;
+    --color-mood-6: #c0965c;
+    --color-mood-7: #eebf7a;
   }
 }
 
@@ -70,10 +91,13 @@ body {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-brass);
-  outline-offset: 3px;
-  border-radius: 6px;
+/* In the base layer so a utility (focus:outline-none on a field inside a bordered box) can turn it off. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-brass);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
 }
 
 ::selection {
@@ -93,6 +117,121 @@ body {
 
 .key-disc-waiting {
   animation: key-breathe 1.6s ease-in-out infinite;
+}
+
+/* ---- The writing surface (TipTap) ------------------------------------ */
+.prose-journal {
+  font-family: var(--font-serif);
+  font-size: var(--text-step-1);
+  line-height: 1.7;
+  outline: none;
+  min-height: 40vh;
+  overflow-wrap: anywhere;
+}
+.prose-journal > * + * {
+  margin-top: 0.75em;
+}
+.prose-journal h2,
+.prose-journal h3 {
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  margin-top: 1.4em;
+}
+.prose-journal h2 {
+  font-size: var(--text-step-2);
+  font-variation-settings: "opsz" 36;
+}
+.prose-journal h3 {
+  font-size: var(--text-step-1);
+  font-variation-settings: "opsz" 24;
+}
+.prose-journal ul,
+.prose-journal ol {
+  padding-left: 1.4em;
+}
+.prose-journal ul {
+  list-style: disc;
+}
+.prose-journal ol {
+  list-style: decimal;
+}
+.prose-journal li > p + p,
+.prose-journal li + li {
+  margin-top: 0.25em;
+}
+.prose-journal li::marker {
+  color: var(--color-quiet);
+}
+.prose-journal blockquote {
+  border-left: 2px solid var(--color-hair);
+  padding-left: 1em;
+  color: var(--color-quiet);
+  font-style: italic;
+}
+.prose-journal a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--color-brass);
+  text-underline-offset: 3px;
+}
+.prose-journal hr {
+  border: 0;
+  border-top: 1px solid var(--color-hair);
+  margin: 2em 0;
+}
+.prose-journal s {
+  text-decoration-color: var(--color-quiet);
+}
+.prose-journal ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.1em;
+}
+.prose-journal ul[data-type="taskList"] li {
+  display: flex;
+  gap: 0.6em;
+  align-items: flex-start;
+}
+.prose-journal ul[data-type="taskList"] li > label {
+  flex: none;
+  margin-top: 0.42em;
+  user-select: none;
+}
+.prose-journal ul[data-type="taskList"] li > div {
+  flex: 1;
+  min-width: 0;
+}
+.prose-journal ul[data-type="taskList"] input[type="checkbox"] {
+  width: 1.05em;
+  height: 1.05em;
+  accent-color: var(--color-calm);
+  cursor: pointer;
+}
+.prose-journal ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: var(--color-quiet);
+  text-decoration: line-through;
+  text-decoration-color: var(--color-hair);
+}
+.prose-journal p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: color-mix(in oklab, var(--color-quiet) 70%, transparent);
+  font-style: italic;
+}
+
+/* Search highlights: brass underline, not a yellow highlighter. */
+mark.hit {
+  background: color-mix(in oklab, var(--color-brass) 22%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+
+/* Scrollbars that don't shout. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-hair) transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,7 +1,7 @@
 import type { Entry } from "@journal/shared";
 import { EntryFileError, decryptEntry, encryptEntry } from "./entry-file.ts";
 import { classifyEntryFileName, entryFileName } from "./filenames.ts";
-import { ENTRIES_DIR, type VaultFs } from "./fs.ts";
+import { ENTRIES_DIR, ENTRY_EXT, type VaultFs } from "./fs.ts";
 import type { UnlockedVault } from "./header.ts";
 
 /* ----------------------------------------------------------------------------
@@ -55,6 +55,12 @@ export interface EntryStore {
   /** Save `entry`, which was read at `entry.version`. Returns it at the next version. */
   save(entry: Entry): Promise<Entry>;
   delete(id: string, expectedVersion: number): Promise<void>;
+  /**
+   * Keep `entry` as a conflict copy next to the entry, without touching it.
+   * Used when a save can't go ahead and nobody is there to choose: the text
+   * then shows up in "Choose versions" instead of being lost.
+   */
+  keepAsCopy(entry: Entry): Promise<void>;
   /** Keep `winner` (any of the versions, or a merge) and delete the conflict copies. */
   resolveConflict(conflict: Conflict, winner: Pick<Entry, "title" | "body" | "entryDate" | "bookmarked" | "tags" | "mood" | "location">): Promise<Entry>;
 }
@@ -154,6 +160,13 @@ export class FileEntryStore implements EntryStore {
     if (!onDisk) return;
     if (onDisk.version !== expectedVersion) throw new EntryConflictError(onDisk);
     await this.fs.remove(path(entryFileName(id)));
+  }
+
+  async keepAsCopy(entry: Entry): Promise<void> {
+    entryFileName(entry.id); // validates the id
+    const stamp = this.now().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "z").toLowerCase();
+    const copy: Entry = { ...entry, updatedAt: this.now().toISOString() };
+    await this.fs.writeTextAtomic(path(`${entry.id}-unsaved-${stamp}${ENTRY_EXT}`), await encryptEntry(this.vault, copy));
   }
 
   async resolveConflict(conflict: Conflict, winner: Parameters<EntryStore["resolveConflict"]>[1]): Promise<Entry> {

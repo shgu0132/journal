@@ -31,3 +31,8 @@ apps/desktop/src-tauri/target/
 *.jvault/
 .env
 .env.*
+
+# A journal vault opened in the repo folder (never commit, even encrypted)
+/vault.json
+/entries/
+/locks/

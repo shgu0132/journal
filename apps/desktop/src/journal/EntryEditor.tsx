@@ -1,87 +1,174 @@
 import { useEffect, useRef, useState } from "react";
-import type { Entry } from "@journal/shared";
+import type { Entry, Mood } from "@journal/shared";
 import { EntryConflictError, type EntryStore } from "@journal/vault";
 import { Button, Notice } from "../ui/controls.tsx";
-import { docToText, textToDoc } from "./doc.ts";
+import { IconBack, IconBookmark, IconCollapse, IconExpand, IconPlace, IconTrash } from "../ui/icons.tsx";
+import { dayKey, dayKeyToIso } from "./dates.ts";
+import { docToText, wordCount } from "./doc.ts";
+import { MoodPicker } from "./Mood.tsx";
+import { promptFor } from "./prompts.ts";
+import { RichTextArea, Toolbar, useJournalEditor, useKeyboardInset } from "./RichText.tsx";
+import { TagInput } from "./TagInput.tsx";
 
 const AUTOSAVE_MS = 1200;
 
-/** "2026-12-23" for a date input, in local time. */
-function toDateInput(iso: string): string {
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-/** Midday local time, so the day never shifts across time zones. */
-function fromDateInput(value: string): string {
-  const [y, m, d] = value.split("-").map(Number);
-  return new Date(y!, m! - 1, d!, 12).toISOString();
-}
-
 interface Draft {
   title: string;
-  text: string;
-  date: string;
+  body: unknown;
+  day: string;
+  bookmarked: boolean;
+  tags: string[];
+  mood: Mood | undefined;
+  place: string;
 }
 
-const draftOf = (e: Entry | null): Draft =>
-  e ? { title: e.title, text: docToText(e.body), date: toDateInput(e.entryDate) } : { title: "", text: "", date: toDateInput(new Date().toISOString()) };
+const draftOf = (e: Entry | null, day: string): Draft =>
+  e
+    ? { title: e.title, body: e.body, day: dayKey(e.entryDate), bookmarked: e.bookmarked, tags: e.tags, mood: e.mood, place: e.location?.label ?? "" }
+    : { title: "", body: { type: "doc", content: [{ type: "paragraph" }] }, day, bookmarked: false, tags: [], mood: undefined, place: "" };
+
+const fieldsOf = (d: Draft) => ({
+  title: d.title,
+  body: d.body,
+  entryDate: dayKeyToIso(d.day),
+  bookmarked: d.bookmarked,
+  tags: d.tags,
+  ...(d.mood ? { mood: d.mood } : {}),
+  ...(d.place.trim() ? { location: { label: d.place.trim().slice(0, 200) } } : {}),
+});
+
+/** Apply the draft to an entry, dropping mood/location when cleared. */
+function merge(base: Entry, d: Draft): Entry {
+  const next: Entry = { ...base, ...fieldsOf(d) };
+  if (!d.mood) delete next.mood;
+  if (!d.place.trim()) delete next.location;
+  return next;
+}
+
+const isBlank = (d: Draft) => !d.title.trim() && !docToText(d.body).trim() && !d.tags.length && !d.mood && !d.place.trim();
 
 type SaveState = { kind: "idle" | "saving" | "saved" } | { kind: "error"; message: string } | { kind: "conflict"; onDisk: Entry | null };
 
+const longDate = (day: string) =>
+  new Date(dayKeyToIso(day)).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
 /**
- * Plain-text editor for milestone 3 (the rich editor replaces it in milestone 4).
- *
  * One instance edits one entry: the parent gives each opened entry its own
- * `key`, so state never leaks between entries. `entry` null means a new entry,
- * created on its first save so an abandoned blank page leaves no file. Pending
- * text is saved when the editor closes, even if another entry is opened.
+ * `key`. `entry` null means a new entry, created on its first save so a blank
+ * page leaves no file. Pending changes are saved when the editor closes; if
+ * that save hits a change from another device, the text is kept as a
+ * conflict copy (see "Choose versions") rather than lost.
  */
 export function EntryEditor({
   store,
   entry,
+  newDay,
+  tagSuggestions,
+  focusMode,
+  onToggleFocus,
   onSaved,
   onDeleted,
+  onParked,
   onBack,
 }: {
   store: EntryStore;
   entry: Entry | null;
+  newDay: string;
+  tagSuggestions: string[];
+  focusMode: boolean;
+  onToggleFocus: () => void;
   onSaved: (e: Entry) => void;
   onDeleted: (id: string) => void;
+  /** A closed editor's text was kept as a conflict copy. */
+  onParked: () => void;
   onBack: () => void;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => draftOf(entry));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(entry, newDay));
   const [state, setState] = useState<SaveState>({ kind: "idle" });
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [promptSkip, setPromptSkip] = useState(0);
+  const [bodyFocused, setBodyFocused] = useState(false);
   const base = useRef<Entry | null>(entry);
   const draftRef = useRef(draft);
   const dirty = useRef(false);
   const blocked = useRef(false); // waiting for the user to settle a conflict
+  const mounted = useRef(true);
   const chain = useRef<Promise<void>>(Promise.resolve());
-  const callbacks = useRef({ onSaved });
-  callbacks.current = { onSaved };
+  const callbacks = useRef({ onSaved, onParked });
+  callbacks.current = { onSaved, onParked };
+  const promptRef = useRef("");
+  promptRef.current = entry ? "Write here…" : promptFor(new Date(), promptSkip);
+  const dateInput = useRef<HTMLInputElement>(null);
+  const keyboard = useKeyboardInset();
 
-  /** Queue a save of the latest text. Saves run one at a time, in order. */
+  const edit = (patch: Partial<Draft>) => {
+    dirty.current = true;
+    draftRef.current = { ...draftRef.current, ...patch };
+    setDraft(draftRef.current);
+  };
+
+  const editor = useJournalEditor({
+    content: draft.body,
+    placeholder: () => promptRef.current,
+    label: "Entry",
+    autofocus: !entry,
+    onChange: (body) => edit({ body }),
+  });
+
+  // The placeholder is drawn by the editor; nudge it when the prompt changes.
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta("prompt", promptSkip));
+  }, [editor, promptSkip]);
+
+  useEffect(() => {
+    if (!editor) return;
+    const on = () => setBodyFocused(true);
+    const off = () => setBodyFocused(false);
+    editor.on("focus", on);
+    editor.on("blur", off);
+    return () => {
+      editor.off("focus", on);
+      editor.off("blur", off);
+    };
+  }, [editor]);
+
+  /** Keep the text as a conflict copy: used when nobody is left to choose. */
+  async function park() {
+    const d = draftRef.current;
+    if (!base.current || !dirty.current) return;
+    dirty.current = false;
+    try {
+      await store.keepAsCopy(merge(base.current, d));
+      callbacks.current.onParked();
+    } catch {
+      // Folder unreachable: nothing more we can do once the editor is gone.
+    }
+  }
+
+  /** Queue a save of the latest draft. Saves run one at a time, in order. */
   function save(): Promise<void> {
     chain.current = chain.current.then(async () => {
-      if (!dirty.current || blocked.current) return;
+      if (!dirty.current) return;
+      if (blocked.current) {
+        if (!mounted.current) await park();
+        return;
+      }
       const d = draftRef.current;
-      if (!base.current && !d.title.trim() && !d.text.trim()) return;
+      if (!base.current && isBlank(d)) return;
       dirty.current = false;
-      setState({ kind: "saving" });
+      if (mounted.current) setState({ kind: "saving" });
       try {
-        const fields = { title: d.title, body: textToDoc(d.text), entryDate: fromDateInput(d.date) };
-        const saved = base.current ? await store.save({ ...base.current, ...fields }) : await store.create(fields);
+        const saved = base.current ? await store.save(merge(base.current, d)) : await store.create(fieldsOf(d));
         base.current = saved;
         callbacks.current.onSaved(saved);
-        setState(dirty.current ? { kind: "idle" } : { kind: "saved" });
+        if (mounted.current) setState(dirty.current ? { kind: "idle" } : { kind: "saved" });
       } catch (e) {
         dirty.current = true;
         if (e instanceof EntryConflictError) {
           blocked.current = true;
-          setState({ kind: "conflict", onDisk: e.onDisk });
-        } else {
+          if (mounted.current) setState({ kind: "conflict", onDisk: e.onDisk });
+          else await park();
+        } else if (mounted.current) {
           setState({ kind: "error", message: e instanceof Error ? e.message : "Couldn't save." });
         }
       }
@@ -97,13 +184,13 @@ export function EntryEditor({
   }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Closing the editor (another entry opened, back, lock) saves what's pending.
-  useEffect(() => () => void save(), []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const edit = (patch: Partial<Draft>) => {
-    dirty.current = true;
-    draftRef.current = { ...draftRef.current, ...patch };
-    setDraft(draftRef.current);
-  };
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      void save();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function keepMine(onDisk: Entry | null) {
     // Save over the other version (or re-create the entry if it was deleted).
@@ -121,8 +208,9 @@ export function EntryEditor({
       return;
     }
     base.current = onDisk;
-    draftRef.current = draftOf(onDisk);
+    draftRef.current = draftOf(onDisk, newDay);
     setDraft(draftRef.current);
+    editor?.commands.setContent(onDisk.body as Parameters<typeof editor.commands.setContent>[0], { emitUpdate: false });
     onSaved(onDisk);
     setState({ kind: "idle" });
   }
@@ -139,85 +227,191 @@ export function EntryEditor({
       setConfirmDelete(false);
       if (err instanceof EntryConflictError) {
         blocked.current = true;
+        dirty.current = true;
         setState({ kind: "conflict", onDisk: err.onDisk });
       } else setState({ kind: "error", message: "Couldn't delete." });
     }
   }
 
+  const words = wordCount(`${draft.title} ${docToText(draft.body)}`);
   const status = state.kind === "saving" ? "Saving…" : state.kind === "saved" ? "Saved" : !base.current ? "New entry" : "";
+  const emptyBody = !docToText(draft.body).trim();
 
   return (
-    <article className="flex min-h-full flex-col">
-      <div className="flex min-h-12 items-center justify-between gap-3 border-b border-hair px-5 py-2 md:px-10">
-        <Button variant="link" className="md:hidden" onClick={onBack}>
-          All entries
-        </Button>
-        <p className="text-step--1 text-quiet" aria-live="polite">
-          {status}
-        </p>
-        <div className="flex items-center gap-4">
+    <article className="flex min-h-full flex-col" aria-label={`Editing ${draft.title || "untitled entry"}`}>
+      <div className="sticky top-0 z-10 border-b border-hair bg-mist/95 backdrop-blur">
+        <div className="flex min-h-14 items-center gap-2 px-3 md:px-6">
+          <button
+            type="button"
+            onClick={onBack}
+            className={`flex min-h-11 items-center gap-1 rounded-lg pr-3 pl-1 text-quiet hover:text-ink ${focusMode ? "" : "md:hidden"}`}
+          >
+            <IconBack />
+            {focusMode ? "Close" : "Entries"}
+          </button>
+          <p className="min-w-0 flex-1 truncate text-step--1 text-quiet" aria-live="polite">
+            {status}
+            {status && words > 0 ? ". " : ""}
+            {words > 0 ? `${words} ${words === 1 ? "word" : "words"}` : ""}
+          </p>
           {confirmDelete ? (
-            <>
+            <div className="flex items-center gap-3">
               <span className="text-step--1">Delete this entry?</span>
               <Button variant="link" onClick={() => setConfirmDelete(false)}>
-                Cancel
+                Keep
               </Button>
               <Button variant="link" className="text-alarm" onClick={remove}>
                 Delete
               </Button>
-            </>
+            </div>
           ) : (
-            <Button variant="link" onClick={() => setConfirmDelete(true)}>
-              Delete
-            </Button>
+            <>
+              <IconButton label={draft.bookmarked ? "Remove bookmark" : "Bookmark"} pressed={draft.bookmarked} onClick={() => edit({ bookmarked: !draft.bookmarked })}>
+                <IconBookmark filled={draft.bookmarked} className={`size-5 ${draft.bookmarked ? "text-brass" : ""}`} />
+              </IconButton>
+              <IconButton label={focusMode ? "Leave focus mode" : "Focus mode"} className="hidden md:grid" onClick={onToggleFocus}>
+                {focusMode ? <IconCollapse /> : <IconExpand />}
+              </IconButton>
+              <IconButton label="Delete entry" onClick={() => setConfirmDelete(true)}>
+                <IconTrash />
+              </IconButton>
+            </>
           )}
         </div>
+        {editor && <Toolbar editor={editor} className="hidden border-t border-hair px-4 py-1 md:flex md:px-6" />}
       </div>
 
-      <div className="mx-auto flex w-full max-w-[40rem] flex-1 flex-col gap-4 px-5 py-8 md:px-10">
+      <div className="mx-auto flex w-full max-w-[40rem] flex-1 flex-col px-5 pt-8 pb-32 md:px-10 md:pb-16">
         {state.kind === "conflict" && (
-          <Notice tone="alarm">
-            {state.onDisk ? "This entry was changed on another device while you were writing." : "This entry was deleted on another device."}
-            <span className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
-              <Button variant="link" onClick={() => keepMine(state.onDisk)}>
-                Keep my version
-              </Button>
-              <Button variant="link" onClick={() => takeTheirs(state.onDisk)}>
-                {state.onDisk ? "Use the other version" : "Let it go"}
-              </Button>
-            </span>
-          </Notice>
+          <div className="mb-6">
+            <Notice tone="alarm">
+              {state.onDisk ? "This entry was changed on another device while you were writing." : "This entry was deleted on another device."}
+              <span className="mt-2 flex flex-wrap gap-x-5 gap-y-1">
+                <Button variant="link" onClick={() => keepMine(state.onDisk)}>
+                  Keep my version
+                </Button>
+                <Button variant="link" onClick={() => takeTheirs(state.onDisk)}>
+                  {state.onDisk ? "Use the other version" : "Let it go"}
+                </Button>
+              </span>
+            </Notice>
+          </div>
         )}
-        {state.kind === "error" && <Notice tone="alarm">{state.message} Your text is still here; it will retry when you keep typing.</Notice>}
+        {state.kind === "error" && (
+          <div className="mb-6">
+            <Notice tone="alarm">{state.message} Your text is still here; it will retry when you keep typing.</Notice>
+          </div>
+        )}
 
-        <input
-          type="date"
-          aria-label="Entry date"
-          value={draft.date}
-          onChange={(e) => e.target.value && edit({ date: e.target.value })}
-          onBlur={save}
-          className="w-fit rounded-md bg-transparent text-step--1 text-quiet focus:text-ink"
-        />
+        <div className="relative w-fit">
+          <button
+            type="button"
+            onClick={() => {
+              const el = dateInput.current;
+              if (!el) return;
+              try {
+                el.showPicker();
+              } catch {
+                el.focus();
+              }
+            }}
+            className="rounded-md text-step--1 text-quiet underline decoration-transparent underline-offset-4 hover:text-ink hover:decoration-hair"
+            aria-label={`Entry date: ${longDate(draft.day)}. Change`}
+          >
+            {longDate(draft.day)}
+          </button>
+          <input
+            ref={dateInput}
+            type="date"
+            tabIndex={-1}
+            aria-hidden
+            value={draft.day}
+            onChange={(e) => e.target.value && edit({ day: e.target.value })}
+            className="pointer-events-none absolute inset-0 opacity-0"
+          />
+        </div>
+
         <input
           aria-label="Title"
           placeholder="Title"
           value={draft.title}
           onChange={(e) => edit({ title: e.target.value })}
-          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              editor?.commands.focus("start");
+            }
+          }}
           maxLength={500}
-          className="bg-transparent font-serif text-step-3 leading-tight tracking-tight placeholder:text-quiet/50 focus:outline-none"
+          className="mt-3 bg-transparent font-serif text-step-3 leading-tight tracking-tight placeholder:text-quiet/50 focus:outline-none"
           style={{ fontVariationSettings: '"opsz" 48' }}
         />
-        <textarea
-          aria-label="Entry"
-          placeholder="What's on your mind?"
-          value={draft.text}
-          onChange={(e) => edit({ text: e.target.value })}
-          onBlur={save}
-          autoFocus={!entry}
-          className="min-h-[50vh] flex-1 resize-none bg-transparent font-serif text-step-1 leading-[1.7] placeholder:text-quiet/50 focus:outline-none"
-        />
+
+        {!entry && emptyBody && (
+          <p className="mt-2 text-step--1 text-quiet">
+            A question to start with, if you like.{" "}
+            <Button variant="link" onClick={() => setPromptSkip((n) => n + 1)}>
+              Another question
+            </Button>
+          </p>
+        )}
+
+        <div className="mt-5 flex flex-1 flex-col">
+          <RichTextArea editor={editor} />
+        </div>
+
+        <section aria-label="About this entry" className="mt-12 flex flex-col gap-6 border-t border-hair pt-6">
+          <MoodPicker value={draft.mood} onChange={(mood) => edit({ mood })} />
+          <TagInput value={draft.tags} onChange={(tags) => edit({ tags })} suggestions={tagSuggestions} />
+          <label className="flex flex-col gap-1.5">
+            <span className="font-medium">Place</span>
+            <span className="flex min-h-11 items-center gap-2 rounded-lg border border-hair bg-sheet px-3 focus-within:border-brass">
+              <IconPlace className="size-4 text-quiet" />
+              <input
+                value={draft.place}
+                placeholder="Where were you?"
+                maxLength={200}
+                onChange={(e) => edit({ place: e.target.value })}
+                className="min-h-10 flex-1 bg-transparent focus:outline-none"
+              />
+            </span>
+          </label>
+        </section>
       </div>
+
+      {/* Phones: formatting sits just above the keyboard while writing. */}
+      {editor && bodyFocused && (
+        <div className="fixed inset-x-0 z-20 border-t border-hair bg-sheet px-2 md:hidden" style={{ bottom: keyboard }}>
+          <Toolbar editor={editor} className="py-0.5" />
+        </div>
+      )}
     </article>
+  );
+}
+
+function IconButton({
+  label,
+  pressed,
+  className = "",
+  onClick,
+  children,
+}: {
+  label: string;
+  pressed?: boolean;
+  className?: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={`grid size-11 place-items-center rounded-lg text-quiet hover:bg-hair/60 hover:text-ink ${className}`}
+    >
+      {children}
+    </button>
   );
 }
