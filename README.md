@@ -27,3 +27,8 @@ The browser does all the encryption; the server on your PC only stores encrypted
 3. Once: `tailscale serve --bg --https=443 http://127.0.0.1:8787`
 4. Open `https://<pc-name>.<tailnet>.ts.net` on any device in your tailnet. The first time in each browser, choose
    "Set up this browser", enter your recovery key, then your password, and add your YubiKey (FIDO2).
+
+## Tests
+- `npm test`: unit and server integration tests (Vitest)
+- `npm run smoke`: builds, then drives the real app in Chrome or Edge (browser over the server with a virtual YubiKey, and the interface at phone, tablet and desktop sizes). `SMOKE_SHOTS=./shots` keeps screenshots.
+- Security model and known limits: [docs/threat-model.md](docs/threat-model.md)

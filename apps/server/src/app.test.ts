@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { buildApp } from "./app.ts";
+import { buildApp, hostName } from "./app.ts";
 
 let root: string;
 let vaultDir: string;
@@ -14,7 +14,13 @@ const H = { "x-journal": "1" };
 const lockName = "0123456789abcdef0123456789abcdef.lock";
 
 async function start(allowedUsers: string[] = [], rateLimitPerMinute?: number) {
-  app = await buildApp({ vaultDir, webDir, allowedUsers, ...(rateLimitPerMinute ? { rateLimitPerMinute } : {}) });
+  app = await buildApp({
+    vaultDir,
+    webDir,
+    allowedUsers,
+    allowedHosts: ["lenovo.tail0000.ts.net"],
+    ...(rateLimitPerMinute ? { rateLimitPerMinute } : {}),
+  });
 }
 
 beforeEach(async () => {
@@ -145,5 +151,35 @@ describe("web app", () => {
     await start();
     expect((await app.inject({ url: "/../secret.txt" })).statusCode).toBe(404);
     expect((await app.inject({ url: "/%2e%2e/secret.txt" })).statusCode).toBe(404);
+  });
+});
+
+describe("host names", () => {
+  it("answers only to localhost and the configured Tailscale name (no DNS rebinding)", async () => {
+    await start(["me@github"]);
+    const me = { ...H, "tailscale-user-login": "me@github" };
+    const ask = (host: string) => app.inject({ url: "/api/vault/list?dir=entries", headers: { ...me, host } });
+    await mkdir(join(vaultDir, "entries"));
+    for (const ok of ["lenovo.tail0000.ts.net", "LENOVO.tail0000.ts.net:443", "localhost:8787", "127.0.0.1:8787", "[::1]:8787"]) {
+      expect((await ask(ok)).statusCode, ok).toBe(200);
+    }
+    // A rebinding page sends its own name, whatever headers it forges.
+    for (const bad of ["evil.example:8787", "lenovo.tail0000.ts.net.evil.example", "127.0.0.1.nip.io:8787"]) {
+      expect((await ask(bad)).statusCode, bad).toBe(421);
+    }
+    expect((await app.inject({ url: "/", headers: { host: "evil.example" } })).statusCode).toBe(421);
+  });
+
+  it("reads host headers with ports, brackets and a trailing dot", () => {
+    expect(hostName("Pc.Tailnet.ts.net.:443")).toBe("pc.tailnet.ts.net");
+    expect(hostName("[::1]:8787")).toBe("::1");
+    expect(hostName(undefined)).toBe("");
+  });
+
+  it("refuses entry names starting with a dot", async () => {
+    await start();
+    for (const p of ["entries/.", "entries/.hidden", "entries/..", "entries/a/b"]) {
+      expect((await app.inject({ url: `/api/vault/file?path=${encodeURIComponent(p)}`, headers: H })).statusCode, p).toBe(400);
+    }
   });
 });

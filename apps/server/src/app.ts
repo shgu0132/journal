@@ -23,13 +23,27 @@ export interface ServerOptions {
    * who can reach the server, i.e. everyone on your tailnet.
    */
   allowedUsers: string[];
+  /**
+   * Host names this server answers to besides localhost, e.g. the PC's
+   * "pc.tailnet.ts.net". Anything else is refused, which stops DNS-rebinding
+   * pages (a site that points its own name at 127.0.0.1) from reaching it.
+   */
+  allowedHosts?: string[];
   /** Requests per minute per user, across the API. */
   rateLimitPerMinute?: number;
   logger?: boolean;
 }
 
-/** Only the vault's own layout can be touched. */
-const FILE_PATH = /^(vault\.json|entries\/[A-Za-z0-9 ._()'-]{1,200}|locks\/[0-9a-f]{32}\.lock)$/;
+/** Only the vault's own layout can be touched. Entry names can't start with a dot. */
+const FILE_PATH = /^(vault\.json|entries\/[A-Za-z0-9 _()'-][A-Za-z0-9 ._()'-]{0,199}|locks\/[0-9a-f]{32}\.lock)$/;
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "::1"];
+
+/** "Name:port" or "[v6]:port" to a lowercase name. */
+export function hostName(header: string | undefined): string {
+  const h = (header ?? "").trim().toLowerCase();
+  if (h.startsWith("[")) return h.slice(1, h.indexOf("]"));
+  return h.replace(/:\d+$/, "").replace(/\.$/, "");
+}
 const DIRS = new Set(["entries", "locks"]);
 
 const CSP = [
@@ -66,11 +80,18 @@ export async function buildApp(opts: ServerOptions): Promise<FastifyInstance> {
   });
   const fs = new NodeFs(opts.vaultDir);
   const allowed = new Set(opts.allowedUsers.map((u) => u.toLowerCase()));
+  const hosts = new Set([...LOCAL_HOSTS, ...(opts.allowedHosts ?? []).map((h) => hostName(h))]);
 
   // Who is asking: the tailnet login that tailscale serve vouches for.
   const userOf = (req: FastifyRequest) => String(req.headers["tailscale-user-login"] ?? "").toLowerCase();
 
   app.addHook("onRequest", async (req, reply) => {
+    // Checked first: a rebinding page can set any header, but not the Host it was loaded from.
+    const host = hostName(req.headers.host);
+    if (!hosts.has(host)) {
+      req.log.warn({ host }, "Refused a request for an unknown host name. If this is your Tailscale name, add it to JOURNAL_HOSTS.");
+      return reply.code(421).type("text/plain").send("Unknown host.");
+    }
     if (allowed.size > 0 && !allowed.has(userOf(req))) {
       return reply.code(403).type("text/plain").send("Not allowed.");
     }

@@ -1,0 +1,88 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { MIN_ARGON2 } from "@journal/crypto";
+import { FileEntryStore, createVault, initVaultFolder, readVaultHeader, unlockWithYubiKey, type SlotFilter } from "@journal/vault";
+import { NodeFs } from "@journal/vault/node";
+import { FakeYubiKey } from "@journal/vault/testing";
+import { buildApp } from "../../apps/server/src/app.ts";
+import { PASSWORD, check, launch, watchErrors } from "./support.ts";
+
+/*
+ * The browser path, end to end: a vault made by "the desktop app" (a
+ * challenge-response key), served by the real server from the built web app,
+ * opened in Chrome/Edge with a virtual FIDO2 key that supports PRF.
+ */
+export async function webSmoke(): Promise<void> {
+  console.log("Browser over the tailnet server");
+  const dir = await mkdtemp(join(tmpdir(), "journal-smoke-web-"));
+  const desktopKey = new FakeYubiKey("otp-hmac-sha1");
+  const desktopSlots: SlotFilter = (s) => s.mode === "otp-hmac-sha1" || !s.rpId;
+  const { session, recoveryKey } = await createVault({ password: PASSWORD, yubikeys: [desktopKey.enrollment("Desktop key")], kdf: MIN_ARGON2 });
+  const fs = new NodeFs(dir);
+  await initVaultFolder(fs, session.header);
+  await new FileEntryStore(fs, session).create({
+    title: "Written on the desktop",
+    body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Hello from the app." }] }] },
+    entryDate: new Date().toISOString(),
+  });
+
+  const app = await buildApp({ vaultDir: dir, webDir: resolve(import.meta.dirname, "../../apps/desktop/dist"), allowedUsers: [] });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const port = (app.server.address() as { port: number }).port;
+  const browser = await launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+    const errors = watchErrors(page);
+    const workers: string[] = [];
+    page.on("worker", (w) => workers.push(w.url()));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "usb", hasResidentKey: false, hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true },
+    });
+
+    // localhost is a secure context with a valid WebAuthn RP ID, like the ts.net name.
+    await page.goto(`http://localhost:${port}/`);
+    await page.getByText("No YubiKey is set up for this browser yet").waitFor();
+    check(true, "a new browser is told to set itself up");
+
+    await page.getByRole("button", { name: "Set up this browser" }).click();
+    await page.getByLabel("Recovery key").fill(recoveryKey);
+    await page.getByRole("button", { name: "Unlock" }).click();
+    await page.getByText("Add your YubiKey here").waitFor({ timeout: 30_000 });
+    await page.getByLabel("Journal password").fill(PASSWORD);
+    await page.getByLabel("Type it again").fill(PASSWORD);
+    await page.getByRole("button", { name: "Add main key" }).click();
+    await page.getByText("Main key added").waitFor({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Save password and keys" }).click();
+    await page.getByText("Written on the desktop").first().waitFor({ timeout: 30_000 });
+    check(true, "the recovery key sets up this browser and the desktop's entry opens");
+
+    await page.getByRole("button", { name: "New entry" }).first().click();
+    await page.getByLabel("Title", { exact: true }).fill("Written in the browser");
+    await page.getByLabel("Entry", { exact: true }).click();
+    await page.keyboard.type("Over Tailscale, from anywhere.");
+    await page.getByText("Saved").waitFor();
+    check(true, "a new entry saves through the server");
+
+    await page.getByRole("button", { name: "Lock" }).first().click();
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Unlock" }).click();
+    await page.getByText("Written in the browser").first().waitFor({ timeout: 30_000 });
+    check(true, "the browser unlocks again with password and key");
+    check(workers.some((w) => w.includes("argon2.worker")), "the password is stretched in a worker, under the server's CSP");
+    check(errors.length === 0, `no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+
+    // The desktop key still opens the vault and sees the browser's entry.
+    const header = await readVaultHeader(fs);
+    const again = await unlockWithYubiKey(header, PASSWORD, desktopKey, desktopSlots);
+    const titles = (await new FileEntryStore(fs, again).load()).entries.map((e) => e.title);
+    check(titles.includes("Written in the browser") && titles.includes("Written on the desktop"), "the desktop key still works and reads both entries");
+    check(header.slots.some((s) => s.kind === "password+yubikey" && s.rpId === "localhost"), "the browser's key is bound to its host name");
+  } finally {
+    await browser.close();
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}

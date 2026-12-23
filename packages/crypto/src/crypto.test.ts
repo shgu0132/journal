@@ -3,6 +3,7 @@ import {
   DecryptionError,
   MIN_ARGON2,
   argon2,
+  argon2InThread,
   constantTimeEqual,
   formatRecoveryKey,
   fromBase64Url,
@@ -14,6 +15,7 @@ import {
   parseRecoveryKey,
   randomBytes,
   seal,
+  setArgon2Backend,
   toBase64Url,
   utf8,
 } from "./index.ts";
@@ -81,6 +83,28 @@ describe("argon2id", () => {
   it("refuses parameters below the floor (a tampered header)", async () => {
     await expect(argon2("pw", newSalt(), { ...MIN_ARGON2, memoryKiB: 1024 })).rejects.toThrow(/out of the allowed range/);
     await expect(argon2("pw", newSalt(), { ...MIN_ARGON2, iterations: 1 })).rejects.toThrow();
+  });
+
+  it("runs on a swapped-in backend (the app's worker), checking its input and output", async () => {
+    const seen: Uint8Array[] = [];
+    setArgon2Backend(async (pw, salt, params) => {
+      seen.push(pw);
+      return argon2InThread(pw, salt, params);
+    });
+    try {
+      const salt = newSalt();
+      // "ﬁ" (one ligature character) normalizes to "fi" before hashing.
+      const viaBackend = await argon2("\uFB01ne", salt, MIN_ARGON2);
+      expect(seen[0]).toEqual(utf8("fine"));
+      setArgon2Backend(null);
+      expect(constantTimeEqual(viaBackend, await argon2("fine", salt, MIN_ARGON2))).toBe(true);
+
+      setArgon2Backend(async () => new Uint8Array(16));
+      await expect(argon2("pw", salt, MIN_ARGON2)).rejects.toThrow(/wrong length/);
+      await expect(argon2("pw", salt, { ...MIN_ARGON2, iterations: 1 })).rejects.toThrow(/allowed range/);
+    } finally {
+      setArgon2Backend(null);
+    }
   });
 });
 

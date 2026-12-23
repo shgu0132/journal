@@ -1,0 +1,133 @@
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
+import type { Page } from "playwright-core";
+import { createServer } from "vite";
+import { PASSWORD, check, launch, watchErrors } from "./support.ts";
+
+/*
+ * The interface at phone, tablet and desktop widths and in dark mode, on the
+ * in-memory demo (a dev build with a software YubiKey; nothing touches disk).
+ * Set SMOKE_SHOTS to a folder to keep screenshots.
+ */
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const daysAgo = (n: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+async function createJournal(page: Page, url: string) {
+  await page.goto(url);
+  await page.getByRole("button", { name: "Start a new journal" }).click();
+  await page.getByRole("button", { name: "Choose folder" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Type it again").fill(PASSWORD);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Add main key" }).click();
+  await page.getByText("Main key added").waitFor();
+  await page.getByRole("button", { name: "Create journal" }).click();
+  await page.getByRole("button", { name: "Continue with one key" }).click();
+  await page.getByText("Write down your recovery key").waitFor({ timeout: 30_000 });
+  const groups = await page.locator("p[aria-label^='Recovery key'] span").allTextContents();
+  await page.getByLabel("To confirm, type the last group").fill(groups.at(-1)!);
+  await page.getByRole("button", { name: "I've stored it safely" }).click();
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await page.getByText("Nothing here yet.").waitFor();
+}
+
+async function write(page: Page, e: { title: string; text: string; day: string; mood: string; tags: string[]; bookmark?: boolean; bold?: string }) {
+  await page.getByRole("button", { name: "New entry" }).first().click();
+  await page.locator('input[type="date"]').fill(e.day);
+  await page.getByLabel("Title", { exact: true }).fill(e.title);
+  await page.getByLabel("Entry", { exact: true }).click();
+  await page.keyboard.type(e.text);
+  if (e.bold) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Control+b");
+    await page.keyboard.type(e.bold);
+    await page.keyboard.press("Control+b");
+  }
+  await page.getByRole("radio", { name: e.mood, exact: true }).click();
+  for (const t of e.tags) {
+    await page.getByLabel("Tags").fill(t);
+    await page.getByLabel("Tags").press("Enter");
+  }
+  if (e.bookmark) await page.getByRole("button", { name: "Bookmark", exact: true }).click();
+  await page.getByText("Saved").waitFor({ timeout: 10_000 });
+  if (page.viewportSize()!.width < 768) await page.getByRole("button", { name: "Entries" }).click();
+}
+
+async function walk(url: string, name: string, viewport: { width: number; height: number }, colorScheme: "light" | "dark", shots: string | undefined) {
+  console.log(`Interface: ${name} (${viewport.width}px, ${colorScheme})`);
+  const browser = await launch();
+  try {
+    const page = await browser.newPage({ viewport, colorScheme });
+    const errors = watchErrors(page);
+    const shot = async (n: string) => {
+      if (!shots) return;
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: resolve(shots, `${name}-${n}.png`) });
+    };
+    await createJournal(page, url);
+
+    await write(page, { title: "Leaving the phone at home", text: "Noticed I was calmer on the walk.", day: daysAgo(2), mood: "Pleasant", tags: ["walks"] });
+    await write(page, { title: "A hard meeting", text: "I got defensive.", day: daysAgo(1), mood: "Unpleasant", tags: ["work"], bold: "Ask first next time." });
+    await write(page, { title: "Slow Sunday", text: "The calm lasted all day.", day: daysAgo(0), mood: "Very pleasant", tags: ["walks"], bookmark: true });
+    await shot("timeline");
+
+    await page.getByRole("button", { name: /A hard meeting/ }).click();
+    check((await page.getByLabel("Entry", { exact: true }).innerHTML()).includes("<strong>Ask first"), "formatting is kept after saving");
+    if (viewport.width < 768) await page.getByRole("button", { name: "Entries" }).click();
+
+    await page.getByRole("radio", { name: "Bookmarked" }).click();
+    check((await page.getByRole("button", { name: /Slow Sunday|A hard meeting|Leaving/ }).count()) === 1, "the bookmark filter shows one entry");
+    await page.getByRole("radio", { name: "All entries" }).click();
+
+    await page.getByRole("button", { name: "Calendar" }).first().click();
+    // Early in a month some of these days belong to the previous one.
+    const thisMonth = [0, 1, 2].filter((n) => daysAgo(n).slice(0, 7) === daysAgo(0).slice(0, 7)).length;
+    check((await page.getByRole("button", { name: /, 1 entry$/ }).count()) >= thisMonth, "the calendar marks the days with entries");
+    await shot("calendar");
+
+    await page.getByRole("button", { name: "Search" }).first().click();
+    await page.getByRole("searchbox").fill("CALM");
+    await page.getByText("2 entries").waitFor();
+    await page.getByRole("searchbox").fill("#work");
+    await page.getByText("1 entry").first().waitFor();
+    check(true, "search ignores case and filters by #tag");
+    await shot("search");
+
+    await page.getByRole("button", { name: "Insights" }).first().click();
+    const streak = await page.locator("section[aria-label='Current streak'] p").first().textContent();
+    check(streak === "3", "insights count a three-day streak");
+    await shot("insights");
+
+    await page.getByRole("button", { name: "Lock" }).first().click();
+    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Unlock" }).click();
+    await page.getByText("Slow Sunday").first().waitFor({ timeout: 30_000 });
+    check(true, "locks and unlocks again");
+    check(errors.length === 0, `no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+  } finally {
+    await browser.close();
+  }
+}
+
+export async function uiSmoke(): Promise<void> {
+  const shots = process.env.SMOKE_SHOTS;
+  if (shots) await mkdir(shots, { recursive: true });
+  const root = resolve(import.meta.dirname, "../../apps/desktop");
+  const vite = await createServer({ root, configFile: resolve(root, "vite.config.ts"), logLevel: "error", server: { port: 0, strictPort: false } });
+  await vite.listen();
+  const url = vite.resolvedUrls!.local[0]!;
+  try {
+    await walk(url, "phone", { width: 390, height: 844 }, "light", shots);
+    await walk(url, "tablet", { width: 820, height: 1180 }, "light", shots);
+    await walk(url, "desktop", { width: 1280, height: 820 }, "light", shots);
+    await walk(url, "dark", { width: 1280, height: 820 }, "dark", shots);
+  } finally {
+    await vite.close();
+  }
+}

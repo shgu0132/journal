@@ -45,19 +45,36 @@ export function assertArgon2Params(p: Argon2Params): void {
   }
 }
 
+/** Computes raw Argon2id. Apps can swap it for one that runs off the main thread. */
+export type Argon2Backend = (password: Bytes, salt: Uint8Array, params: Argon2Params) => Promise<Bytes>;
+
+/** Argon2id with hash-wasm, in the current thread. */
+export const argon2InThread: Argon2Backend = async (password, salt, params) =>
+  new Uint8Array(
+    await argon2id({
+      password,
+      salt,
+      iterations: params.iterations,
+      parallelism: params.parallelism,
+      memorySize: params.memoryKiB,
+      hashLength: 32,
+      outputType: "binary",
+    }),
+  );
+
+let backend: Argon2Backend = argon2InThread;
+
+/** Use `b` for every later argon2() call (null restores the in-thread default). */
+export function setArgon2Backend(b: Argon2Backend | null): void {
+  backend = b ?? argon2InThread;
+}
+
 export async function argon2(password: string, salt: Uint8Array, params: Argon2Params): Promise<Bytes> {
   assertArgon2Params(params);
   if (salt.length < 16) throw new Error("Salt too short");
-  const out = await argon2id({
-    password: utf8(password.normalize("NFKC")),
-    salt,
-    iterations: params.iterations,
-    parallelism: params.parallelism,
-    memorySize: params.memoryKiB,
-    hashLength: 32,
-    outputType: "binary",
-  });
-  return new Uint8Array(out);
+  const out = await backend(utf8(password.normalize("NFKC")), salt, params);
+  if (out.length !== 32) throw new Error("Argon2 returned the wrong length");
+  return out;
 }
 
 /** HKDF-SHA256 via WebCrypto. Returns `length` bytes. */
