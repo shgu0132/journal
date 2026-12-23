@@ -1,0 +1,106 @@
+@import "tailwindcss";
+@import "@fontsource-variable/literata/opsz.css";
+@import "@fontsource-variable/literata/opsz-italic.css";
+@import "@fontsource/instrument-sans/400.css";
+@import "@fontsource/instrument-sans/500.css";
+@import "@fontsource/instrument-sans/600.css";
+
+/*
+ * Mist and ink, with one brass accent borrowed from the YubiKey's gold
+ * contact. Brass is reserved for the moment you touch your key and for
+ * the primary action, so it always means "this is the step that matters".
+ */
+@theme {
+  --font-serif: "Literata Variable", "Iowan Old Style", Georgia, serif;
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+
+  --color-mist: #eef1ee;
+  --color-sheet: #f8faf8;
+  --color-ink: #1e2b2f;
+  --color-quiet: #5d6c70;
+  --color-hair: #d2d9d6;
+  --color-brass: #b8892f;
+  --color-brass-deep: #8e6820;
+  --color-on-brass: #1e1608;
+  --color-alarm: #a3402f;
+  --color-calm: #3f7a5c;
+
+  /* Type scale: 1.25 ratio from a 17px base. */
+  --text-step--1: 0.85rem;
+  --text-step-0: 1.0625rem;
+  --text-step-1: 1.33rem;
+  --text-step-2: 1.66rem;
+  --text-step-3: 2.07rem;
+  --text-step-4: 2.6rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-mist: #131a1c;
+    --color-sheet: #1a2326;
+    --color-ink: #e3e9e6;
+    --color-quiet: #9aa8a6;
+    --color-hair: #2c3a3d;
+    --color-brass: #d4a64a;
+    --color-brass-deep: #e6bf6f;
+    --color-on-brass: #1e1608;
+    --color-alarm: #e07a66;
+    --color-calm: #7cc39c;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html {
+  font-size: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-mist);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-step-0);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brass);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-brass) 35%, transparent);
+}
+
+/* The YubiKey disc: the key's LED rhythm, slowed down. */
+@keyframes key-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-brass) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 22px color-mix(in oklab, var(--color-brass) 0%, transparent);
+  }
+}
+
+.key-disc-waiting {
+  animation: key-breathe 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,92 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  DeviceLocks,
+  FileEntryStore,
+  LOCK_HEARTBEAT_MS,
+  newDeviceId,
+  type DeviceLock,
+  type UnlockedVault,
+  type VaultFs,
+} from "@journal/vault";
+import type { Platform } from "../platform/index.ts";
+import { Settings } from "../screens/Settings.tsx";
+import { Journal } from "./Journal.tsx";
+
+const DEVICE_ID = "journal.deviceId";
+
+function deviceId(): string {
+  let id = localStorage.getItem(DEVICE_ID);
+  if (!id || !/^[0-9a-f]{32}$/.test(id)) {
+    id = newDeviceId();
+    localStorage.setItem(DEVICE_ID, id);
+  }
+  return id;
+}
+
+function deviceLabel(platform: Platform): string {
+  const ua = navigator.userAgent;
+  const os = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iPhone" : /Windows/.test(ua) ? "Windows" : /Mac/.test(ua) ? "Mac" : "Linux";
+  return platform.kind === "tauri" ? `the ${os} desktop app` : `a browser on ${os}`;
+}
+
+/** The unlocked journal: entry storage, this device's lock file, and settings. */
+export function OpenJournal({
+  platform,
+  session,
+  fs,
+  autoLockMinutes,
+  onAutoLockChange,
+  onLock,
+  onChangeKeys,
+}: {
+  platform: Platform;
+  session: UnlockedVault;
+  fs: VaultFs;
+  autoLockMinutes: number;
+  onAutoLockChange: (m: number) => void;
+  onLock: () => void;
+  onChangeKeys: () => void;
+}) {
+  const store = useMemo(() => new FileEntryStore(fs, session), [fs, session]);
+  const locks = useMemo(() => new DeviceLocks(fs, session, deviceId(), deviceLabel(platform)), [fs, session, platform]);
+  const [others, setOthers] = useState<DeviceLock[]>([]);
+  const [view, setView] = useState<"journal" | "settings">("journal");
+
+  // Announce this device, keep the lock fresh, and watch for other devices.
+  useEffect(() => {
+    let live = true;
+    const beat = async () => {
+      try {
+        await locks.heartbeat();
+        const o = await locks.others();
+        if (live) setOthers(o);
+      } catch {
+        // Folder briefly unreachable (sync, network): try again next beat.
+      }
+    };
+    void beat();
+    const timer = window.setInterval(beat, LOCK_HEARTBEAT_MS);
+    const release = () => void locks.release().catch(() => {});
+    window.addEventListener("pagehide", release);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      window.removeEventListener("pagehide", release);
+      release();
+    };
+  }, [locks]);
+
+  if (view === "settings") {
+    return (
+      <Settings
+        session={session}
+        fs={fs}
+        autoLockMinutes={autoLockMinutes}
+        onAutoLockChange={onAutoLockChange}
+        onBack={() => setView("journal")}
+        onChangeKeys={onChangeKeys}
+      />
+    );
+  }
+  return <Journal store={store} otherDevices={others} onLock={onLock} onOpenSettings={() => setView("settings")} />;
+}
