@@ -17,6 +17,8 @@ export interface VaultFs {
 export const VAULT_HEADER_FILE = "vault.json";
 export const ENTRIES_DIR = "entries";
 export const ENTRY_EXT = ".jenc";
+export const MEDIA_DIR = "media";
+export const MEDIA_EXT = ".jmed";
 export const TEMP_EXT = ".tmp";
 
 export function assertSafeRelativePath(path: string): void {

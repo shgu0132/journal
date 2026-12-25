@@ -27,7 +27,12 @@ export const LocationSchema = z.object({
  * storage layer has no dependency on the editor.
  */
 export const EntrySchema = z.object({
-  schema: z.literal(1),
+  /**
+   * 1: text only. 2: the body holds photos. Versions of the app from before
+   * photos refuse 2 and leave the file alone, where they would otherwise drop
+   * the photos they don't know about on the next save.
+   */
+  schema: z.union([z.literal(1), z.literal(2)]),
   id: z.uuid(),
   /** Single-user in v1, but carried everywhere so multi-user can come later. */
   userId: z.uuid(),

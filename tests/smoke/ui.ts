@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Page } from "playwright-core";
 import { createServer } from "vite";
-import { PASSWORD, check, launch, watchErrors } from "./support.ts";
+import { PASSWORD, check, launch, samplePhoto, watchErrors } from "./support.ts";
 
 /*
  * The interface at phone, tablet and desktop widths and in dark mode, on the
@@ -75,6 +75,22 @@ async function walk(url: string, name: string, viewport: { width: number; height
     await write(page, { title: "Leaving the phone at home", text: "Noticed I was calmer on the walk.", day: daysAgo(2), mood: "Pleasant", tags: ["walks"] });
     await write(page, { title: "A hard meeting", text: "I got defensive.", day: daysAgo(1), mood: "Unpleasant", tags: ["work"], bold: "Ask first next time." });
     await write(page, { title: "Slow Sunday", text: "The calm lasted all day.", day: daysAgo(0), mood: "Very pleasant", tags: ["walks"], bookmark: true });
+
+    await page.getByRole("button", { name: /Slow Sunday/ }).click();
+    await page.getByLabel("Entry", { exact: true }).click();
+    const picker = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Add photos" }).filter({ visible: true }).click();
+    await (await picker).setFiles(await samplePhoto(page));
+    await page.locator(".photo img").click();
+    await page.getByLabel("Photo caption").fill("Harbour at dusk");
+    await page.waitForTimeout(1500); // autosave
+    await page.getByText("Saved").waitFor();
+    const box = (await page.locator(".photo-frame").boundingBox())!;
+    check(box.x >= 0 && box.x + box.width <= viewport.width && Math.abs(box.width / box.height - 1.5) < 0.02, "a photo fits the page and keeps its shape");
+    await shot("photo");
+    if (viewport.width < 768) await page.getByRole("button", { name: "Entries" }).click();
+    await page.getByRole("button", { name: /Slow Sunday/ }).locator("img").waitFor();
+    check(true, "the list shows a preview of the photo");
     await shot("timeline");
 
     await page.getByRole("button", { name: /A hard meeting/ }).click();
@@ -115,7 +131,15 @@ async function walk(url: string, name: string, viewport: { width: number; height
   }
 }
 
-export async function uiSmoke(): Promise<void> {
+const SCREENS = [
+  ["phone", { width: 390, height: 844 }, "light"],
+  ["tablet", { width: 820, height: 1180 }, "light"],
+  ["desktop", { width: 1280, height: 820 }, "light"],
+  ["dark", { width: 1280, height: 820 }, "dark"],
+] as const;
+export const UI_PARTS: string[] = SCREENS.map(([name]) => name);
+
+export async function uiSmoke(parts: string[]): Promise<void> {
   const shots = process.env.SMOKE_SHOTS;
   if (shots) await mkdir(shots, { recursive: true });
   const root = resolve(import.meta.dirname, "../../apps/desktop");
@@ -123,10 +147,7 @@ export async function uiSmoke(): Promise<void> {
   await vite.listen();
   const url = vite.resolvedUrls!.local[0]!;
   try {
-    await walk(url, "phone", { width: 390, height: 844 }, "light", shots);
-    await walk(url, "tablet", { width: 820, height: 1180 }, "light", shots);
-    await walk(url, "desktop", { width: 1280, height: 820 }, "light", shots);
-    await walk(url, "dark", { width: 1280, height: 820 }, "dark", shots);
+    for (const [name, viewport, scheme] of SCREENS) if (parts.includes(name)) await walk(url, name, viewport, scheme, shots);
   } finally {
     await vite.close();
   }

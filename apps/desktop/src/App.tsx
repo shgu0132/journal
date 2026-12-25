@@ -5,6 +5,7 @@ import { OpenJournal } from "./journal/OpenJournal.tsx";
 import { CreateVault } from "./screens/CreateVault.tsx";
 import { Rekey, RecoveryUnlock, TotpGate, Unlock } from "./screens/Unlock.tsx";
 import { Welcome } from "./screens/Welcome.tsx";
+import { flushPendingSaves } from "./state/pending-saves.ts";
 import { useAutoLock } from "./state/useAutoLock.ts";
 
 /** Only the folder path and a preference are remembered; never keys or content. */
@@ -60,7 +61,8 @@ export function App() {
   const hasSession = stage.name === "home" || stage.name === "totp" || stage.name === "rekey";
 
   const lock = useCallback(async () => {
-    if (!("session" in stage)) return;
+    if (!("session" in stage) || stage.session.locked) return;
+    await flushPendingSaves();
     stage.session.lock();
     try {
       const header = await readVaultHeader(stage.fs);

@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
-import type { Entry } from "@journal/shared";
+import { photosIn, type Entry } from "@journal/shared";
 import { IconBookmark } from "../ui/icons.tsx";
-import { preview } from "./doc.ts";
+import { photoCountLabel, preview } from "./doc.ts";
 import { MoodDot } from "./Mood.tsx";
+import { PhotoThumb } from "./photos.tsx";
 import type { Range } from "./search.ts";
 
 export function Highlighted({ text, ranges }: { text: string; ranges: Range[] }) {
@@ -40,7 +41,8 @@ export function EntryRow({
   showYear?: boolean;
 }) {
   const d = new Date(entry.entryDate);
-  const text = snippet ?? (preview(entry.body) || <span className="italic">No text yet</span>);
+  const photo = photosIn(entry.body)[0];
+  const text = snippet ?? (preview(entry.body) || photoCountLabel(entry.body) || <span className="italic">No text yet</span>);
   return (
     <button
       type="button"
@@ -77,6 +79,7 @@ export function EntryRow({
           </span>
         )}
       </span>
+      {photo && <PhotoThumb id={photo.thumb} className="size-14 self-center" />}
     </button>
   );
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { docToText, preview, textToDoc } from "./doc.ts";
+import { photosIn } from "@journal/shared";
+import { docToText, photoCountLabel, preview, textToDoc } from "./doc.ts";
+import { fitWithin } from "./photo-file.ts";
 
 describe("plain text <-> editor document", () => {
   it("round-trips paragraphs, including blank lines", () => {
@@ -11,5 +13,27 @@ describe("plain text <-> editor document", () => {
     expect(preview(textToDoc("a\nb"), 10)).toBe("a b");
     expect(preview(textToDoc("x".repeat(20)), 10)).toBe("xxxxxxxxx…");
     expect(preview(null)).toBe("");
+  });
+});
+
+describe("photos in an entry", () => {
+  const id = "0b0e7a52-7a3c-4c1f-9a37-0d8c5a1f2b3c";
+  const photo = (attrs: object) => ({ type: "photo", attrs: { media: id, thumb: id, width: 4, height: 3, caption: "", ...attrs } });
+
+  it("finds them at any depth and ignores ids that aren't ids", () => {
+    const doc = { type: "doc", content: [photo({}), { type: "blockquote", content: [photo({})] }, photo({ media: "../../vault" })] };
+    expect(photosIn(doc)).toHaveLength(2);
+    expect(photoCountLabel(doc)).toBe("2 photos");
+    expect(photoCountLabel(textToDoc("words"))).toBeNull();
+  });
+
+  it("counts captions as text, so they can be searched", () => {
+    expect(docToText({ type: "doc", content: [photo({ caption: "The harbour" }), photo({})] })).toBe("The harbour");
+  });
+
+  it("shrinks to fit without stretching or enlarging", () => {
+    expect(fitWithin(4000, 3000, 2048)).toEqual({ width: 2048, height: 1536 });
+    expect(fitWithin(800, 600, 2048)).toEqual({ width: 800, height: 600 });
+    expect(fitWithin(9000, 2, 2048)).toEqual({ width: 2048, height: 1 });
   });
 });

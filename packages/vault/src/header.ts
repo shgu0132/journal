@@ -119,6 +119,10 @@ export interface UnlockedVault {
   header: VaultHeader;
   /** Key for entry files, derived from the DEK. */
   entryKey: Bytes;
+  /** Key for photo files, derived from the DEK. */
+  mediaKey: Bytes;
+  /** True once lock() ran. The keys are all zeros from then on and must not be used. */
+  readonly locked: boolean;
   lock(): void;
   /** Internal: DEK, kept to add or remove slots. */
   readonly dek: Bytes;
@@ -129,6 +133,18 @@ export class UnlockError extends Error {
     super(message);
     this.name = "UnlockError";
   }
+}
+
+/** Thrown instead of encrypting with a wiped (all-zero) key. */
+export class VaultLockedError extends Error {
+  constructor() {
+    super("The journal is locked.");
+    this.name = "VaultLockedError";
+  }
+}
+
+export function assertUnlocked(vault: { readonly locked: boolean }): void {
+  if (vault.locked) throw new VaultLockedError();
 }
 
 export class TamperedHeaderError extends Error {
@@ -142,6 +158,7 @@ const INFO = {
   kekYubi: "journal/v1/kek/password+yubikey/",
   kekRecovery: "journal/v1/kek/recovery/",
   entry: "journal/v1/entry-key",
+  media: "journal/v1/media-key",
   mac: "journal/v1/header-mac",
   totp: "journal/v1/totp-key",
 };
@@ -172,12 +189,20 @@ async function makeSession(header: VaultHeader, dek: Bytes): Promise<UnlockedVau
     throw new TamperedHeaderError();
   }
   const entryKey = await hkdf(dek, new Uint8Array(0), INFO.entry);
+  const mediaKey = await hkdf(dek, new Uint8Array(0), INFO.media);
+  let locked = false;
   return {
     header,
     entryKey,
+    mediaKey,
     dek,
+    get locked() {
+      return locked;
+    },
     lock() {
+      locked = true;
       wipe(entryKey);
+      wipe(mediaKey);
       wipe(dek);
     },
   };
@@ -382,6 +407,7 @@ export function serializeHeader(header: VaultHeader): string {
  * ------------------------------------------------------------------------- */
 
 async function resign(session: UnlockedVault, unsigned: Omit<VaultHeader, "mac">): Promise<VaultHeader> {
+  assertUnlocked(session);
   const header: VaultHeader = { ...unsigned, mac: await computeMac(session.dek, unsigned) };
   session.header = header;
   return header;

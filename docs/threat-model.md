@@ -9,6 +9,7 @@ What the journal protects, from whom, and where the limits are. Written for v1: 
 | Entry text, titles, dates, tags, mood, place | `entries/<uuid>.jenc` | AES-256-GCM under a key derived from the vault's data key (DEK). The AAD binds each file to its vault and entry id. Text is padded to 1 KiB steps. |
 | The data key (DEK) | `vault.json`, wrapped once per key slot | Each slot's key comes from Argon2id(password) combined with the YubiKey's response (HMAC-SHA1 challenge-response or FIDO2 hmac-secret/PRF). The recovery slot uses the 260-bit recovery key. |
 | Vault settings (slots, KDF, TOTP) | `vault.json` | HMAC keyed from the DEK, checked before any session opens. |
+| Photos and their previews | `media/<uuid>.jmed` | AES-256-GCM under their own key derived from the DEK, bound to the vault and photo id, padded to 16 KiB steps. |
 | Who has the vault open | `locks/<device>.lock` | Encrypted with a key derived from the DEK. |
 | Keys in use | Memory of the open app or tab only | Cleared on lock or auto-lock, and never written to disk. JavaScript can't guarantee memory is wiped. |
 
@@ -51,15 +52,18 @@ Not protected: how many entries there are, their rough sizes (in 1 KiB steps), a
    - Treat a leaked recovery key as a full compromise until rotation (re-encrypting the vault under a new DEK) is built.
 3. **Authenticator codes (TOTP) are a prompt, not encryption.** They gate the app, but anyone with the files and the real factors doesn't need them. The UI says so.
 4. **Browser memory.** Keys and decrypted entries live in JavaScript memory while unlocked. Locking drops references but can't guarantee they're overwritten.
-5. **Metadata.** File count, sizes in 1 KiB steps, and modification times are visible to the sync provider.
+5. **Metadata.** File count, sizes (in 1 KiB steps for entries, 16 KiB for photos), and modification times are visible to the sync provider. Photos are separate files in `media/`, so their number can be guessed.
+6. **Deleted photos linger.** A photo's encrypted file is removed about a week after nothing uses it, the next time the journal is opened on a device that has noticed. OneDrive's recycle bin and version history may keep it longer.
 
 ## Hardening already in place
 
 - A strict CSP in both the desktop app and the server (`script-src 'self' 'wasm-unsafe-eval'`, no inline scripts). The page can't be framed, and `freezePrototype` is on in Tauri.
 - The Tauri shell exposes only folder access confined to the chosen vault folder (strict path checks), YubiKey calls, and the folder picker.
-- Server file access is limited to `vault.json`, `entries/<name>` and `locks/<hex>.lock`, checked three ways (regex, no `..`, safe relative path). Writes are atomic.
+- Server file access is limited to `vault.json`, `entries/<name>`, `media/<uuid>.jmed` and `locks/<hex>.lock`, checked three ways (regex, no `..`, safe relative path). Writes are atomic.
 - Links in entries are limited to `http`, `https` and `mailto`, and open nothing on click.
 - Argon2id runs in a Web Worker. The password is handed over as bytes and wiped after use.
+- Photos are redrawn before they're stored, which removes location and camera details. Only JPEG, PNG, WebP and GIF are accepted, checked by content. Pasted web pages can't add pictures from the internet.
+- Pending text is saved before the keys are wiped, and nothing can be encrypted after locking.
 - Tests: unit tests (crypto, vault, journal logic), server integration tests (`fastify.inject`), and browser smoke tests (`npm run smoke`).
 
 ## Reporting a problem

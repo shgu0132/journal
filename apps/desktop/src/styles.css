@@ -221,6 +221,42 @@ body {
   font-style: italic;
 }
 
+/* Photos: as wide as the text allows, never taller than the screen. */
+.prose-journal .photo {
+  margin-block: 1.4em;
+}
+.prose-journal .photo-frame {
+  position: relative;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--color-hair) 60%, transparent);
+}
+.prose-journal .photo[data-active] .photo-frame {
+  outline: 2px solid var(--color-brass);
+  outline-offset: 3px;
+}
+.prose-journal .photo-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.prose-journal .photo-tools {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  display: flex;
+  gap: 0.375rem;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.prose-journal .photo-frame:hover .photo-tools,
+.prose-journal .photo-tools:focus-within,
+.prose-journal .photo[data-active] .photo-tools {
+  opacity: 1;
+}
+
 /* Search highlights: brass underline, not a yellow highlighter. */
 mark.hit {
   background: color-mix(in oklab, var(--color-brass) 22%, transparent);

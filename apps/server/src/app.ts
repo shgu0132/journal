@@ -35,7 +35,7 @@ export interface ServerOptions {
 }
 
 /** Only the vault's own layout can be touched. Entry names can't start with a dot. */
-const FILE_PATH = /^(vault\.json|entries\/[A-Za-z0-9 _()'-][A-Za-z0-9 ._()'-]{0,199}|locks\/[0-9a-f]{32}\.lock)$/;
+const FILE_PATH = /^(vault\.json|entries\/[A-Za-z0-9 _()'-][A-Za-z0-9 ._()'-]{0,199}|media\/[0-9a-f-]{36}\.jmed|locks\/[0-9a-f]{32}\.lock)$/;
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "::1"];
 
 /** "Name:port" or "[v6]:port" to a lowercase name. */
@@ -44,13 +44,13 @@ export function hostName(header: string | undefined): string {
   if (h.startsWith("[")) return h.slice(1, h.indexOf("]"));
   return h.replace(/:\d+$/, "").replace(/\.$/, "");
 }
-const DIRS = new Set(["entries", "locks"]);
+const DIRS = new Set(["entries", "media", "locks"]);
 
 const CSP = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  "img-src 'self' data: blob:",
   "font-src 'self'",
   "connect-src 'self'",
   "object-src 'none'",
