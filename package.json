@@ -1,0 +1,26 @@
+{
+  "name": "journal",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p packages/shared && tsc -p packages/crypto && tsc -p packages/vault && tsc -p apps/desktop && tsc -p apps/server && tsc -p tests/smoke",
+    "dev": "npm run dev -w @journal/desktop",
+    "build": "npm run build -w @journal/desktop",
+    "desktop": "npm run tauri -w @journal/desktop -- dev",
+    "server": "npm start -w @journal/server",
+    "smoke": "npm run build && node tests/smoke/run.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

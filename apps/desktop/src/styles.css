@@ -1,0 +1,245 @@
+@import "tailwindcss";
+@import "@fontsource-variable/literata/opsz.css";
+@import "@fontsource-variable/literata/opsz-italic.css";
+@import "@fontsource/instrument-sans/400.css";
+@import "@fontsource/instrument-sans/500.css";
+@import "@fontsource/instrument-sans/600.css";
+
+/*
+ * Mist and ink, with one brass accent borrowed from the YubiKey's gold
+ * contact. Brass is reserved for the moment you touch your key and for
+ * the primary action, so it always means "this is the step that matters".
+ */
+@theme {
+  --font-serif: "Literata Variable", "Iowan Old Style", Georgia, serif;
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+
+  --color-mist: #eef1ee;
+  --color-sheet: #f8faf8;
+  --color-ink: #1e2b2f;
+  --color-quiet: #5d6c70;
+  --color-hair: #d2d9d6;
+  --color-brass: #b8892f;
+  --color-brass-deep: #8e6820;
+  --color-on-brass: #1e1608;
+  --color-alarm: #a3402f;
+  --color-calm: #3f7a5c;
+
+
+  /* Type scale: 1.25 ratio from a 17px base. */
+  --text-step--1: 0.85rem;
+  --text-step-0: 1.0625rem;
+  --text-step-1: 1.33rem;
+  --text-step-2: 1.66rem;
+  --text-step-3: 2.07rem;
+  --text-step-4: 2.6rem;
+}
+
+/* Used from inline styles only, so they live outside @theme (which drops unused colours). */
+:root {
+  /* Mood, unpleasant to pleasant: slate blue, grey midpoint, ochre. Darkest at the poles (OKLab L .47 to .78). */
+  --color-mood-1: #36607f;
+  --color-mood-2: #5d84a0;
+  --color-mood-3: #8ea7b8;
+  --color-mood-4: #b3b7b5;
+  --color-mood-5: #c2a17a;
+  --color-mood-6: #ad7f48;
+  --color-mood-7: #8a5a26;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-mist: #131a1c;
+    --color-sheet: #1a2326;
+    --color-ink: #e3e9e6;
+    --color-quiet: #9aa8a6;
+    --color-hair: #2c3a3d;
+    --color-brass: #d4a64a;
+    --color-brass-deep: #e6bf6f;
+    --color-on-brass: #1e1608;
+    --color-alarm: #e07a66;
+    --color-calm: #7cc39c;
+    /* Dark mode: brightest at the poles, the midpoint closest to the surface. */
+    --color-mood-1: #9cc3e3;
+    --color-mood-2: #7ea2bd;
+    --color-mood-3: #62798a;
+    --color-mood-4: #5c6462;
+    --color-mood-5: #8a7457;
+    --color-mood-6: #c0965c;
+    --color-mood-7: #eebf7a;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html {
+  font-size: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-mist);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-step-0);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* In the base layer so a utility (focus:outline-none on a field inside a bordered box) can turn it off. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-brass);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-brass) 35%, transparent);
+}
+
+/* The YubiKey disc: the key's LED rhythm, slowed down. */
+@keyframes key-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-brass) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 22px color-mix(in oklab, var(--color-brass) 0%, transparent);
+  }
+}
+
+.key-disc-waiting {
+  animation: key-breathe 1.6s ease-in-out infinite;
+}
+
+/* ---- The writing surface (TipTap) ------------------------------------ */
+.prose-journal {
+  font-family: var(--font-serif);
+  font-size: var(--text-step-1);
+  line-height: 1.7;
+  outline: none;
+  min-height: 40vh;
+  overflow-wrap: anywhere;
+}
+.prose-journal > * + * {
+  margin-top: 0.75em;
+}
+.prose-journal h2,
+.prose-journal h3 {
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  margin-top: 1.4em;
+}
+.prose-journal h2 {
+  font-size: var(--text-step-2);
+  font-variation-settings: "opsz" 36;
+}
+.prose-journal h3 {
+  font-size: var(--text-step-1);
+  font-variation-settings: "opsz" 24;
+}
+.prose-journal ul,
+.prose-journal ol {
+  padding-left: 1.4em;
+}
+.prose-journal ul {
+  list-style: disc;
+}
+.prose-journal ol {
+  list-style: decimal;
+}
+.prose-journal li > p + p,
+.prose-journal li + li {
+  margin-top: 0.25em;
+}
+.prose-journal li::marker {
+  color: var(--color-quiet);
+}
+.prose-journal blockquote {
+  border-left: 2px solid var(--color-hair);
+  padding-left: 1em;
+  color: var(--color-quiet);
+  font-style: italic;
+}
+.prose-journal a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--color-brass);
+  text-underline-offset: 3px;
+}
+.prose-journal hr {
+  border: 0;
+  border-top: 1px solid var(--color-hair);
+  margin: 2em 0;
+}
+.prose-journal s {
+  text-decoration-color: var(--color-quiet);
+}
+.prose-journal ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.1em;
+}
+.prose-journal ul[data-type="taskList"] li {
+  display: flex;
+  gap: 0.6em;
+  align-items: flex-start;
+}
+.prose-journal ul[data-type="taskList"] li > label {
+  flex: none;
+  margin-top: 0.42em;
+  user-select: none;
+}
+.prose-journal ul[data-type="taskList"] li > div {
+  flex: 1;
+  min-width: 0;
+}
+.prose-journal ul[data-type="taskList"] input[type="checkbox"] {
+  width: 1.05em;
+  height: 1.05em;
+  accent-color: var(--color-calm);
+  cursor: pointer;
+}
+.prose-journal ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: var(--color-quiet);
+  text-decoration: line-through;
+  text-decoration-color: var(--color-hair);
+}
+.prose-journal p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: color-mix(in oklab, var(--color-quiet) 70%, transparent);
+  font-style: italic;
+}
+
+/* Search highlights: brass underline, not a yellow highlighter. */
+mark.hit {
+  background: color-mix(in oklab, var(--color-brass) 22%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+
+/* Scrollbars that don't shout. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-hair) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
