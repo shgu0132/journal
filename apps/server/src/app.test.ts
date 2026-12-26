@@ -196,11 +196,11 @@ describe("photos", () => {
     expect((await app.inject({ url: "/api/vault/list?dir=media", headers: H })).json()).toEqual({ names: [photo.slice(6)] });
   });
 
-  it("accepts no other names there, and lets pages show decrypted pictures", async () => {
+  it("accepts no other names there, and lets pages show decrypted pictures and videos", async () => {
     await start();
     for (const bad of ["media/x.jmed", "media/..jmed", `${photo}.exe`, photo.replace("media", "Media"), "media/../vault.json"]) {
       expect((await app.inject({ url: `/api/vault/file?path=${encodeURIComponent(bad)}`, headers: H })).statusCode).toBe(400);
     }
-    expect((await app.inject({ url: "/" })).headers["content-security-policy"]).toContain("img-src 'self' data: blob:;");
+    expect((await app.inject({ url: "/" })).headers["content-security-policy"]).toContain("img-src 'self' data: blob:; media-src 'self' blob:;");
   });
 });

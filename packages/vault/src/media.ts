@@ -7,7 +7,8 @@ import { pad, unpad } from "./padding.ts";
 import type { LoadResult } from "./store.ts";
 
 /* ----------------------------------------------------------------------------
- * media/<uuid>.jmed: one encrypted file per picture. Files are written once
+ * media/<uuid>.jmed: one encrypted file per picture, or per piece of a video
+ * (the entry lists the pieces in order). Files are written once
  * and never changed, so syncing can't produce two versions of one. The id is
  * bound into the ciphertext, like an entry's. Sizes are padded to 16 KiB.
  *
@@ -19,6 +20,9 @@ import type { LoadResult } from "./store.ts";
 const PAD_BUCKET = 16 * 1024;
 /** Largest picture stored. The server's request limit (8 MiB of text) has to fit it. */
 export const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
+/** Videos are cut into pieces of this size, each its own file: small uploads, small syncs. */
+export const VIDEO_PART_BYTES = 4 * 1024 * 1024;
+export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 /** How long a file stays after nothing uses it any more. */
 export const MEDIA_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -30,7 +34,8 @@ const MediaFileSchema = z.object({
   ct: z.string(),
 });
 
-const mediaAad = (vaultId: string, id: string) => `journal/v1/media|${vaultId}|${id}`;
+/** A piece of a video can't be passed off as a picture, or the other way round. */
+const mediaAad = (kind: "media" | "video-part", vaultId: string, id: string) => `journal/v1/${kind}|${vaultId}|${id}`;
 
 export class MediaError extends Error {
   /** "missing" may just mean the file hasn't synced to this device yet. */
@@ -54,10 +59,26 @@ export function sniffImage(b: Uint8Array): ImageType | null {
   return null;
 }
 
+export type VideoType = "video/mp4" | "video/quicktime" | "video/webm";
+
+/** The video format from its first bytes, or null if it isn't one the journal stores. */
+export function sniffVideo(b: Uint8Array): VideoType | null {
+  const ascii = (from: number, to: number) => String.fromCharCode(...b.subarray(from, to));
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return ascii(0, 64).includes("webm") ? "video/webm" : null;
+  if (ascii(4, 8) !== "ftyp") return null;
+  const brand = ascii(8, 12);
+  if (brand === "qt  ") return "video/quicktime";
+  // HEIC and AVIF pictures, and audio, use the same container.
+  return /^(iso|mp4|M4V|avc|dash|MSNV|3gp|3g2|hvc|f4v)/i.test(brand) ? "video/mp4" : null;
+}
+
 export interface MediaStore {
   /** Encrypt and store a picture; returns its new id. */
   put(bytes: Uint8Array): Promise<string>;
   get(id: string): Promise<{ bytes: Bytes; type: ImageType }>;
+  /** Encrypt and store one piece of a video under an id chosen beforehand. */
+  putPart(id: string, bytes: Uint8Array): Promise<void>;
+  getPart(id: string): Promise<Bytes>;
   list(): Promise<string[]>;
   remove(id: string): Promise<void>;
 }
@@ -80,29 +101,49 @@ export class FileMediaStore implements MediaStore {
     if (!sniffImage(bytes)) throw new MediaError("unsupported", "Not a supported picture");
     if (bytes.length > MAX_MEDIA_BYTES) throw new MediaError("unsupported", "The picture is too large");
     const id = crypto.randomUUID();
-    assertUnlocked(this.vault);
-    const sealed = await seal(this.vault.mediaKey, pad(bytes, PAD_BUCKET), mediaAad(this.vault.header.vaultId, id));
-    await this.fs.mkdirp(MEDIA_DIR); // vaults from before photos don't have it
-    await this.fs.writeTextAtomic(mediaPath(id), JSON.stringify({ format: "journal-media", v: 1, id, ...sealed }) + "\n");
+    await this.write("media", id, bytes);
     return id;
   }
 
-  async get(id: string): Promise<{ bytes: Bytes; type: ImageType }> {
+  async putPart(id: string, bytes: Uint8Array): Promise<void> {
+    if (bytes.length === 0 || bytes.length > VIDEO_PART_BYTES) throw new MediaError("unsupported", "Wrong size for a piece of a video");
+    await this.write("video-part", id, bytes);
+  }
+
+  async getPart(id: string): Promise<Bytes> {
+    return this.read("video-part", id);
+  }
+
+  private async write(kind: "media" | "video-part", id: string, bytes: Uint8Array): Promise<void> {
     const path = mediaPath(id);
-    if (!(await this.fs.exists(path))) throw new MediaError("missing", "This photo isn't in the journal folder.");
+    assertUnlocked(this.vault);
+    const sealed = await seal(this.vault.mediaKey, pad(bytes, PAD_BUCKET), mediaAad(kind, this.vault.header.vaultId, id));
+    await this.fs.mkdirp(MEDIA_DIR); // vaults from before photos don't have it
+    await this.fs.writeTextAtomic(path, JSON.stringify({ format: "journal-media", v: 1, id, ...sealed }) + "\n");
+  }
+
+  async get(id: string): Promise<{ bytes: Bytes; type: ImageType }> {
+    const bytes = await this.read("media", id);
+    const type = sniffImage(bytes);
+    if (!type) throw new MediaError("damaged", "This photo is damaged.");
+    return { bytes, type };
+  }
+
+  private async read(kind: "media" | "video-part", id: string): Promise<Bytes> {
+    const path = mediaPath(id);
+    if (!(await this.fs.exists(path))) throw new MediaError("missing", "This file isn't in the journal folder.");
     const text = await this.fs.readText(path);
     assertUnlocked(this.vault);
     let plain: Uint8Array | null;
     try {
       const file = MediaFileSchema.parse(JSON.parse(text));
       if (file.id !== id) throw new Error("renamed");
-      plain = unpad(await open(this.vault.mediaKey, file, mediaAad(this.vault.header.vaultId, id)));
+      plain = unpad(await open(this.vault.mediaKey, file, mediaAad(kind, this.vault.header.vaultId, id)));
     } catch {
-      throw new MediaError("damaged", "This photo can't be decrypted.");
+      throw new MediaError("damaged", "This file can't be decrypted.");
     }
-    const type = plain && sniffImage(plain);
-    if (!plain || !type) throw new MediaError("damaged", "This photo is damaged.");
-    return { bytes: plain.slice() as Bytes, type };
+    if (!plain) throw new MediaError("damaged", "This file is damaged.");
+    return plain.slice() as Bytes;
   }
 
   async list(): Promise<string[]> {

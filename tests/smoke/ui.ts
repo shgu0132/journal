@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Page } from "playwright-core";
 import { createServer } from "vite";
-import { PASSWORD, check, launch, samplePhoto, watchErrors } from "./support.ts";
+import { PASSWORD, check, launch, samplePhoto, sampleVideo, watchErrors } from "./support.ts";
 
 /*
  * The interface at phone, tablet and desktop widths and in dark mode, on the
@@ -64,6 +64,7 @@ async function walk(url: string, name: string, viewport: { width: number; height
   const browser = await launch();
   try {
     const page = await browser.newPage({ viewport, colorScheme });
+    page.setDefaultTimeout(15_000);
     const errors = watchErrors(page);
     const shot = async (n: string) => {
       if (!shots) return;
@@ -79,7 +80,7 @@ async function walk(url: string, name: string, viewport: { width: number; height
     await page.getByRole("button", { name: /Slow Sunday/ }).click();
     await page.getByLabel("Entry", { exact: true }).click();
     const picker = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: "Add photos" }).filter({ visible: true }).click();
+    await page.getByRole("button", { name: "Add photos or videos" }).filter({ visible: true }).click();
     await (await picker).setFiles(await samplePhoto(page));
     await page.locator(".photo img").click();
     // Typed key by key with the photo selected: it must become the caption, not replace the photo.
@@ -91,7 +92,7 @@ async function walk(url: string, name: string, viewport: { width: number; height
     check(box.x >= 0 && box.x + box.width <= viewport.width && Math.abs(box.width / box.height - 1.5) < 0.02, "a photo fits the page and keeps its shape");
     await shot("photo");
     // A tall one, with its caption box on the same screen.
-    await page.getByLabel("Choose photos").setInputFiles(await samplePhoto(page, 1500, 2000));
+    await page.getByLabel("Choose photos or videos").setInputFiles(await samplePhoto(page, 1500, 2000));
     await page.waitForFunction(() => document.querySelectorAll(".photo img").length === 2);
     const tall = (await page.locator(".photo").last().boundingBox())!;
     check(tall.height < viewport.height * 0.75, "a tall photo and its caption fit on one screen");
@@ -99,9 +100,28 @@ async function walk(url: string, name: string, viewport: { width: number; height
     await page.keyboard.type("Pier", { delay: 20 });
     check((await page.getByLabel("Photo caption").last().inputValue()) === "Pier" && (await page.getByLabel("Photo caption").first().inputValue()) === "Harbour at dusk", "each photo keeps its own caption");
     await shot("photo-tall");
+    // A video on its own entry, so the list has to show its still.
+    if (viewport.width < 768) await page.getByRole("button", { name: "Entries" }).click();
+    await page.getByRole("button", { name: /A hard meeting/ }).click();
+    await page.getByLabel("Choose photos or videos").setInputFiles(await sampleVideo(page));
+    await page.locator(".video img").waitFor();
+    const still = (await page.locator(".video .photo-frame").boundingBox())!;
+    check(still.x >= 0 && still.x + still.width <= viewport.width && Math.abs(still.width / still.height - 16 / 9) < 0.03, "a video shows a still that fits the page");
+    await page.locator(".video img").click({ position: { x: 12, y: 12 } });
+    await page.keyboard.type("Waves", { delay: 20 });
+    check((await page.getByLabel("Video caption").inputValue()) === "Waves" && (await page.locator(".video").count()) === 1, "typing on a video writes its caption");
+    await shot("video");
+    await page.getByRole("button", { name: "Play video: Waves" }).click();
+    await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>(".video video")?.currentTime ?? 0) > 0.2);
+    await page.locator(".video video").focus();
+    await page.keyboard.press("Space");
+    check((await page.locator(".video video").count()) === 1 && (await page.getByLabel("Video caption").inputValue()) === "Waves", "the player's keys don't reach the text");
+    await shot("video-playing");
     await page.waitForTimeout(1500); // autosave
     await page.getByText("Saved").waitFor();
     if (viewport.width < 768) await page.getByRole("button", { name: "Entries" }).click();
+    await page.getByRole("button", { name: /A hard meeting/ }).locator("img").waitFor();
+    check(true, "the list shows a preview of the video");
     await page.getByRole("button", { name: /Slow Sunday/ }).locator("img").waitFor();
     check(true, "the list shows a preview of the photo");
     await shot("timeline");

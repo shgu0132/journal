@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Node, NodeViewWrapper, ReactNodeViewRenderer, mergeAttributes, type NodeViewProps } from "@tiptap/react";
 import { NodeSelection, Plugin } from "@tiptap/pm/state";
-import { PHOTO_NODE, isMediaId, type PhotoAttrs } from "@journal/shared";
+import { PHOTO_NODE, VIDEO_NODE, isMediaId, type PhotoAttrs } from "@journal/shared";
 import { IconExpand, IconTrash } from "../ui/icons.tsx";
 import { Button } from "../ui/controls.tsx";
 import { usePhoto } from "./photos.tsx";
 
-const MAX_CAPTION = 300;
+export const MAX_CAPTION = 300;
 
 /**
  * A photo in the text. Only ids are kept here; the picture is an encrypted
@@ -51,10 +51,10 @@ export const PhotoNode = Node.create({
     return [
       new Plugin({
         props: {
-          // Typing with a photo selected would replace the photo. It's meant as the caption.
+          // Typing with a photo or video selected would replace it. It's meant as the caption.
           handleTextInput: (view, _from, _to, text) => {
             const sel = view.state.selection;
-            if (!(sel instanceof NodeSelection) || sel.node.type.name !== PHOTO_NODE) return false;
+            if (!(sel instanceof NodeSelection) || (sel.node.type.name !== PHOTO_NODE && sel.node.type.name !== VIDEO_NODE)) return false;
             const dom = view.nodeDOM(sel.from);
             const input = dom instanceof HTMLElement ? dom.querySelector<HTMLInputElement>("input[data-caption]") : null;
             if (input) {
@@ -74,12 +74,8 @@ export const PhotoNode = Node.create({
 function PhotoView({ node, selected, updateAttributes, deleteNode }: NodeViewProps) {
   const a = node.attrs as PhotoAttrs;
   const { url, problem, retry } = usePhoto(a.media);
-  const [caption, setCaption] = useState(a.caption);
   const [captioning, setCaptioning] = useState(false);
   const [viewing, setViewing] = useState(false);
-  useEffect(() => {
-    if (!captioning) setCaption(a.caption);
-  }, [a.caption, captioning]);
 
   const active = selected || captioning;
   const tool = "grid size-11 place-items-center rounded-lg bg-ink/75 text-mist hover:bg-ink md:size-9";
@@ -116,23 +112,49 @@ function PhotoView({ node, selected, updateAttributes, deleteNode }: NodeViewPro
           </button>
         </div>
       </div>
-      <input
-        data-caption
-        aria-label="Photo caption"
-        placeholder="Add a caption"
-        value={caption}
-        maxLength={MAX_CAPTION}
-        onFocus={() => setCaptioning(true)}
-        onBlur={() => setCaptioning(false)}
-        onChange={(e) => {
-          setCaption(e.target.value);
-          updateAttributes({ caption: e.target.value });
-        }}
-        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-        className="mt-2 block w-full bg-transparent font-sans text-step--1 text-quiet placeholder:text-quiet/70 focus:text-ink focus:outline-none"
-      />
+      <Caption kind="Photo" value={a.caption} onChange={(caption) => updateAttributes({ caption })} onFocusChange={setCaptioning} />
       {viewing && url && <PhotoViewer url={url} alt={a.caption || "Photo"} onClose={() => setViewing(false)} />}
     </NodeViewWrapper>
+  );
+}
+
+/** The line under a photo or video. */
+export function Caption({
+  kind,
+  value,
+  onChange,
+  onFocusChange,
+}: {
+  kind: "Photo" | "Video";
+  value: string;
+  onChange: (caption: string) => void;
+  onFocusChange: (focused: boolean) => void;
+}) {
+  const [text, setText] = useState(value);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setText(value);
+  }, [value, focused]);
+  const focus = (on: boolean) => {
+    setFocused(on);
+    onFocusChange(on);
+  };
+  return (
+    <input
+      data-caption
+      aria-label={`${kind} caption`}
+      placeholder="Add a caption"
+      value={text}
+      maxLength={MAX_CAPTION}
+      onFocus={() => focus(true)}
+      onBlur={() => focus(false)}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(e.target.value);
+      }}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      className="mt-2 block w-full bg-transparent font-sans text-step--1 text-quiet placeholder:text-quiet/70 focus:text-ink focus:outline-none"
+    />
   );
 }
 

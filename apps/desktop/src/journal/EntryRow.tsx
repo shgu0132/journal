@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { photosIn, type Entry } from "@journal/shared";
+import { attachmentsIn, type Entry } from "@journal/shared";
 import { IconBookmark } from "../ui/icons.tsx";
-import { photoCountLabel, preview } from "./doc.ts";
+import { mediaCountLabel, preview } from "./doc.ts";
 import { MoodDot } from "./Mood.tsx";
-import { PhotoThumb } from "./photos.tsx";
+import { AttachmentThumb } from "./photos.tsx";
 import type { Range } from "./search.ts";
 
 export function Highlighted({ text, ranges }: { text: string; ranges: Range[] }) {
@@ -41,8 +41,8 @@ export function EntryRow({
   showYear?: boolean;
 }) {
   const d = new Date(entry.entryDate);
-  const photo = photosIn(entry.body)[0];
-  const text = snippet ?? (preview(entry.body) || photoCountLabel(entry.body) || <span className="italic">No text yet</span>);
+  const media = attachmentsIn(entry.body)[0];
+  const text = snippet ?? (preview(entry.body) || mediaCountLabel(entry.body) || <span className="italic">No text yet</span>);
   return (
     <button
       type="button"
@@ -80,7 +80,7 @@ export function EntryRow({
           </span>
         )}
       </span>
-      {photo && <PhotoThumb id={photo.thumb} className="size-14 self-center" />}
+      {media && <AttachmentThumb item={media} className="size-14 self-center" />}
     </button>
   );
 }
