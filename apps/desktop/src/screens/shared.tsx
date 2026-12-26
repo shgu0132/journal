@@ -51,6 +51,23 @@ export const passwordReady = (pw: string, confirm: string) => pw.length >= MIN_P
 
 /* ------------------------------------------------------------------------ */
 
+/** Shortest FIDO2 PIN a key accepts. */
+export const MIN_PIN = 4;
+
+export function PinField({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled: boolean }) {
+  return (
+    <Field
+      label="YubiKey PIN"
+      type="password"
+      autoComplete="off"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      disabled={disabled}
+      hint="The key's own FIDO2 PIN, not your journal password. A key blocks its PIN after 8 wrong tries."
+    />
+  );
+}
+
 /** A key whose answer to the vault challenge was captured while plugged in. */
 export interface EnrolledKey {
   label: string;
@@ -84,7 +101,7 @@ const MODE_TEXT: Record<YubiKeyMode, { name: string; detail: string }> = {
   },
   "otp-hmac-sha1": {
     name: "Challenge-response",
-    detail: "Needs a one-time setup: ykman otp chalresp --generate 2. No Windows prompt after that.",
+    detail: "Needs a one-time setup: ykman otp chalresp --generate 2. No PIN after that.",
   },
 };
 
@@ -105,6 +122,8 @@ export function KeysEditor({
     text: keys.length === 0 ? "Plug in your main YubiKey." : "Plug in your backup YubiKey.",
   });
   const [error, setError] = useState<string | null>(null);
+  const [pin, setPin] = useState("");
+  const asksPin = mode === "fido2-hmac-secret" && platform.withFido2Pin !== undefined;
   const busy = disc.state === "waiting";
   const label = keys.length === 0 ? "Main key" : keys.length === 1 ? "Backup key" : `Key ${keys.length + 1}`;
 
@@ -113,13 +132,14 @@ export function KeysEditor({
     try {
       let credentialId: Bytes | undefined;
       if (mode === "fido2-hmac-secret") {
-        setDisc({ state: "waiting", text: "Enter the key's PIN if asked, then touch it." });
-        credentialId = await platform.enrollFido2(label);
+        setDisc({ state: "waiting", text: asksPin ? "Touch your YubiKey when it blinks." : "Enter the key's PIN if asked, then touch it." });
+        credentialId = await platform.enrollFido2(label, asksPin ? pin : undefined);
         setDisc({ state: "waiting", text: "Touch it once more to confirm." });
       } else {
         setDisc({ state: "waiting", text: "Touch your YubiKey if it blinks." });
       }
-      const { response } = await platform.responder.respond({
+      const responder = asksPin && platform.withFido2Pin ? platform.withFido2Pin(pin) : platform.responder;
+      const { response } = await responder.respond({
         challenge,
         mode,
         credentialIds: credentialId ? [credentialId] : [],
@@ -135,6 +155,8 @@ export function KeysEditor({
     } catch (e) {
       setDisc({ state: "failed", text: "The key wasn't added." });
       setError(describeKeyError(e));
+    } finally {
+      setPin(""); // never resend a wrong PIN, or one key's PIN to the next key
     }
   }
 
@@ -173,10 +195,11 @@ export function KeysEditor({
         ))}
       </fieldset>
 
+      {asksPin && <PinField value={pin} onChange={setPin} disabled={busy} />}
       <KeyDisc state={disc.state} label={disc.text} />
       {error && <Notice tone="alarm">{error}</Notice>}
       <div>
-        <Button onClick={add} busy={busy}>
+        <Button onClick={add} busy={busy} disabled={asksPin && pin.length < MIN_PIN}>
           Add {label.toLowerCase()}
         </Button>
       </div>

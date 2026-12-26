@@ -18,7 +18,12 @@ export interface Platform {
   closeFolder(): Promise<void>;
   yubikeyStatus(): Promise<{ otpPresent: boolean; fido2Supported: boolean }>;
   /** Create a FIDO2 credential with hmac-secret/PRF on the key; returns its id. */
-  enrollFido2(label: string): Promise<Bytes>;
+  enrollFido2(label: string, pin?: string): Promise<Bytes>;
+  /**
+   * Set where no system dialog asks for the key's FIDO2 PIN (the Mac app): the
+   * UI asks for it, and uses this responder instead of `responder`.
+   */
+  withFido2Pin?(pin: string): YubiKeyResponder;
   /** FIDO2 site new credentials are bound to (browser only; the desktop app uses its own). */
   fido2RpId?: string;
   /** Challenge-response keys need the desktop app. */
