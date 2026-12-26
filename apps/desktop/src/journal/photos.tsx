@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { Attachment } from "@journal/shared";
 import { MediaError, type MediaStore } from "@journal/vault";
+import { IconPlay } from "../ui/icons.tsx";
 
 /** Decrypted pictures for this session, as blob: addresses. Emptied when the journal locks. */
 export class PhotoCache {
@@ -76,6 +78,19 @@ export function PhotoThumb({ id, alt = "", className = "" }: { id: string; alt?:
   return (
     <span ref={box} className={`block shrink-0 overflow-hidden rounded-md bg-hair/60 ${className}`}>
       {url && <img src={url} alt={alt} draggable={false} className="size-full object-cover" />}
+    </span>
+  );
+}
+
+/** A photo or video in a list. Videos carry a play mark, also when there is no still to show. */
+export function AttachmentThumb({ item, alt, className = "" }: { item: Attachment; alt?: string; className?: string }) {
+  if (item.kind === "photo") return <PhotoThumb id={item.thumb} {...(alt !== undefined ? { alt } : {})} className={className} />;
+  return (
+    <span className={`relative block shrink-0 ${className}`} role="img" aria-label={alt || "Video"}>
+      {item.thumb ? <PhotoThumb id={item.thumb} className="size-full" /> : <span className="block size-full rounded-md bg-hair/60" />}
+      <span className="absolute inset-0 m-auto grid size-6 place-items-center rounded-full bg-ink/75 text-mist">
+        <IconPlay className="size-3.5" />
+      </span>
     </span>
   );
 }

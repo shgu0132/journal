@@ -1,4 +1,4 @@
-import { PHOTO_NODE, photosIn } from "@journal/shared";
+import { PHOTO_NODE, VIDEO_NODE, photosIn, videosIn } from "@journal/shared";
 
 /**
  * Entry bodies are TipTap/ProseMirror JSON. These helpers read text out of
@@ -9,14 +9,14 @@ type Node = { type?: string; text?: string; content?: Node[]; attrs?: { caption?
 
 const INLINE = new Set(["text", "hardBreak"]);
 
-/** Plain text, one line per paragraph, heading, list item or photo caption. */
+/** Plain text, one line per paragraph, heading, list item or caption. */
 export function docToText(doc: unknown): string {
   const lines: string[] = [];
   const walk = (node: Node | null | undefined, line: string[]): void => {
     if (!node || typeof node !== "object") return;
     if (node.type === "text") return void line.push(node.text ?? "");
     if (node.type === "hardBreak") return void line.push("\n");
-    if (node.type === PHOTO_NODE) {
+    if (node.type === PHOTO_NODE || node.type === VIDEO_NODE) {
       if (typeof node.attrs?.caption === "string" && node.attrs.caption) lines.push(node.attrs.caption);
       return;
     }
@@ -54,8 +54,9 @@ export function wordCount(text: string): number {
   return text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0;
 }
 
-/** "Photo" or "3 photos", or null for none. For entries with no text to preview. */
-export function photoCountLabel(doc: unknown): string | null {
-  const n = photosIn(doc).length;
-  return n === 0 ? null : n === 1 ? "Photo" : `${n} photos`;
+/** "Photo", "3 photos" or "2 photos, 1 video", or null for none. For entries with no text to preview. */
+export function mediaCountLabel(doc: unknown): string | null {
+  const [p, v] = [photosIn(doc).length, videosIn(doc).length];
+  if (p + v === 1) return p ? "Photo" : "Video";
+  return [p && `${p} ${p === 1 ? "photo" : "photos"}`, v && `${v} ${v === 1 ? "video" : "videos"}`].filter(Boolean).join(", ") || null;
 }

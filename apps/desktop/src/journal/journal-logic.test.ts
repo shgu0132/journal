@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Entry } from "@journal/shared";
+import { assetsIn } from "../platform/app-version.ts";
+import { ALL, categoryCounts, currentFilter, inCategory, matchCategory } from "./categories.ts";
 import { dayKey, dayKeyToIso, monthGrid } from "./dates.ts";
 import { docToText, wordCount } from "./doc.ts";
 import { computeInsights } from "./insights.ts";
@@ -26,6 +28,38 @@ function entry(over: Partial<Entry> & { text?: string; day?: string }): Entry {
     ...rest,
   };
 }
+
+describe("categories", () => {
+  const all = [entry({ category: "Work" }), entry({ category: "Travel" }), entry({ category: "Work" }), entry({})];
+
+  it("are listed by name with their counts, and filter the entries", () => {
+    expect(categoryCounts(all)).toEqual([{ name: "Travel", count: 1 }, { name: "Work", count: 2 }]);
+    expect(inCategory(all, { kind: "one", name: "Work" })).toHaveLength(2);
+    expect(inCategory(all, { kind: "none" })).toEqual([all[3]]);
+    expect(inCategory(all, ALL)).toHaveLength(4);
+  });
+
+  it("reuse the existing spelling and tidy spaces", () => {
+    expect(matchCategory("  work ", ["Work"])).toBe("Work");
+    expect(matchCategory("Family   trips", ["Work"])).toBe("Family trips");
+    expect(matchCategory("   ", ["Work"])).toBe("");
+  });
+
+  it("show everything again when the chosen one is empty", () => {
+    expect(currentFilter({ kind: "one", name: "Gone" }, all)).toEqual(ALL);
+    expect(currentFilter({ kind: "none" }, all.slice(0, 3))).toEqual(ALL);
+    expect(currentFilter({ kind: "one", name: "Work" }, all)).toEqual({ kind: "one", name: "Work" });
+  });
+
+  it("are found by search", () => {
+    expect(searchEntries(all, "travel").map((h) => h.entry)).toEqual([all[1]]);
+  });
+});
+
+it("finds the files a page of the built app loads", () => {
+  const html = '<link rel="icon" href="data:," /><script type="module" crossorigin src="/assets/index-a1.js"></script><link rel="stylesheet" crossorigin href="/assets/index-b2.css">';
+  expect(assetsIn(html)).toEqual(["/assets/index-a1.js", "/assets/index-b2.css"]);
+});
 
 describe("rich documents to text", () => {
   it("puts headings, list items and tasks on their own lines", () => {

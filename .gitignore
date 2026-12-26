@@ -37,3 +37,6 @@ apps/desktop/src-tauri/target/
 /entries/
 /media/
 /locks/
+
+# A plain-text export from Apple Journal (private; never commit)
+AppleJournalEntries/

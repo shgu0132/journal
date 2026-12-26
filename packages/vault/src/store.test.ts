@@ -54,6 +54,36 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+describe("categories", () => {
+  it("are kept, cleared and marked so versions without them leave the entry alone", async () => {
+    const e = await laptop.store.create({ ...note("Lisbon"), category: "Travel" });
+    expect(e.schema).toBe(3);
+    const read = (await browser.store.get(e.id))!;
+    expect(read.category).toBe("Travel");
+    const { category: _, ...without } = read;
+    const saved = await browser.store.save(without);
+    expect(saved.schema).toBe(1);
+    expect((await laptop.store.get(e.id))!.category).toBeUndefined();
+  });
+
+  it("follow the version chosen in a conflict", async () => {
+    const e = await laptop.store.create({ ...note("Lisbon"), category: "Travel" });
+    await browser.store.keepAsCopy({ ...e, category: "Work" });
+    const { conflicts } = await laptop.store.load();
+    const kept = await laptop.store.resolveConflict(conflicts[0]!, conflicts[0]!.copies[0]!.entry);
+    expect(kept.category).toBe("Work");
+  });
+
+  it("an entry from a newer version is reported as such, not as damaged", async () => {
+    const e = await laptop.store.create(note("From the future"));
+    const { seal, utf8 } = await import("@journal/crypto");
+    const { pad } = await import("./padding.ts");
+    const sealed = await seal(laptop.vault.entryKey, pad(utf8(JSON.stringify({ ...e, schema: 99 })), 1024), `journal/v1/entry|${laptop.vault.header.vaultId}|${e.id}`);
+    await writeFile(join(dir, "entries", `${e.id}.jenc`), JSON.stringify({ format: "journal-entry", v: 1, id: e.id, ...sealed }));
+    expect((await browser.store.load()).unreadable).toEqual([{ fileName: `${e.id}.jenc`, reason: "Made with a newer version of Journal", newer: true }]);
+  });
+});
+
 describe("entries", () => {
   it("creates, lists newest first, reads and deletes", async () => {
     const a = await laptop.store.create({ ...note("Older"), entryDate: "2026-12-01T08:00:00.000Z" });
@@ -150,7 +180,7 @@ describe("sync-client conflict copies", () => {
     await writeFile(join(dir, "entries", "desktop.ini"), "[.ShellClassInfo]");
     const { entries, unreadable } = await browser.store.load();
     expect(entries.map((e) => e.title)).toEqual(["Fine"]);
-    expect(unreadable).toEqual([{ fileName: "3f2b6c1e-8a4d-4c2e-9b1a-0d5e7f9a1b2c.jenc", reason: "Not a journal entry file" }]);
+    expect(unreadable).toEqual([{ fileName: "3f2b6c1e-8a4d-4c2e-9b1a-0d5e7f9a1b2c.jenc", reason: "Not a journal entry file", newer: false }]);
   });
 });
 

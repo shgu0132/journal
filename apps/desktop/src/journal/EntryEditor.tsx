@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { PHOTO_NODE, photosIn, type Entry, type Mood, type PhotoAttrs } from "@journal/shared";
+import { PHOTO_NODE, VIDEO_NODE, attachmentsIn, type Entry, type Mood, type PhotoAttrs, type VideoAttrs } from "@journal/shared";
 import { EntryConflictError, type EntryStore, type MediaStore } from "@journal/vault";
 import { onBeforeLock } from "../state/pending-saves.ts";
 import { Button, Notice } from "../ui/controls.tsx";
 import { IconBack, IconBookmark, IconCollapse, IconExpand, IconPlace, IconTrash } from "../ui/icons.tsx";
+import { CategoryPicker } from "./CategoryPicker.tsx";
 import { dayKey, dayKeyToIso } from "./dates.ts";
 import { docToText, wordCount } from "./doc.ts";
 import { MoodPicker } from "./Mood.tsx";
-import { PHOTO_ACCEPT, preparePhoto } from "./photo-file.ts";
+import { PHOTO_ACCEPT, VIDEO_ACCEPT, isVideoFile, preparePhoto } from "./photo-file.ts";
 import { promptFor } from "./prompts.ts";
 import { RichTextArea, Toolbar, useJournalEditor, useKeyboardInset } from "./RichText.tsx";
 import { TagInput } from "./TagInput.tsx";
+import { prepareVideo } from "./video-file.ts";
+import { useVideos } from "./videos.tsx";
 
 const AUTOSAVE_MS = 1200;
 
@@ -20,14 +23,15 @@ interface Draft {
   day: string;
   bookmarked: boolean;
   tags: string[];
+  category: string;
   mood: Mood | undefined;
   place: string;
 }
 
-const draftOf = (e: Entry | null, day: string): Draft =>
+const draftOf = (e: Entry | null, day: string, category = ""): Draft =>
   e
-    ? { title: e.title, body: e.body, day: dayKey(e.entryDate), bookmarked: e.bookmarked, tags: e.tags, mood: e.mood, place: e.location?.label ?? "" }
-    : { title: "", body: { type: "doc", content: [{ type: "paragraph" }] }, day, bookmarked: false, tags: [], mood: undefined, place: "" };
+    ? { title: e.title, body: e.body, day: dayKey(e.entryDate), bookmarked: e.bookmarked, tags: e.tags, category: e.category ?? "", mood: e.mood, place: e.location?.label ?? "" }
+    : { title: "", body: { type: "doc", content: [{ type: "paragraph" }] }, day, bookmarked: false, tags: [], category, mood: undefined, place: "" };
 
 const fieldsOf = (d: Draft) => ({
   title: d.title,
@@ -35,19 +39,21 @@ const fieldsOf = (d: Draft) => ({
   entryDate: dayKeyToIso(d.day),
   bookmarked: d.bookmarked,
   tags: d.tags,
+  ...(d.category ? { category: d.category } : {}),
   ...(d.mood ? { mood: d.mood } : {}),
   ...(d.place.trim() ? { location: { label: d.place.trim().slice(0, 200) } } : {}),
 });
 
-/** Apply the draft to an entry, dropping mood/location when cleared. */
+/** Apply the draft to an entry, dropping category, mood and location when cleared. */
 function merge(base: Entry, d: Draft): Entry {
   const next: Entry = { ...base, ...fieldsOf(d) };
+  if (!d.category) delete next.category;
   if (!d.mood) delete next.mood;
   if (!d.place.trim()) delete next.location;
   return next;
 }
 
-const isBlank = (d: Draft) => !d.title.trim() && !docToText(d.body).trim() && !photosIn(d.body).length && !d.tags.length && !d.mood && !d.place.trim();
+const isBlank = (d: Draft) => !d.title.trim() && !docToText(d.body).trim() && !attachmentsIn(d.body).length && !d.tags.length && !d.mood && !d.place.trim();
 
 type SaveState = { kind: "idle" | "saving" | "saved" } | { kind: "error"; message: string } | { kind: "conflict"; onDisk: Entry | null };
 
@@ -66,6 +72,8 @@ export function EntryEditor({
   media,
   entry,
   newDay,
+  newCategory,
+  categories,
   tagSuggestions,
   focusMode,
   onToggleFocus,
@@ -78,6 +86,9 @@ export function EntryEditor({
   media: MediaStore;
   entry: Entry | null;
   newDay: string;
+  /** Category a new entry starts in, or "". */
+  newCategory: string;
+  categories: string[];
   tagSuggestions: string[];
   focusMode: boolean;
   onToggleFocus: () => void;
@@ -87,7 +98,7 @@ export function EntryEditor({
   onParked: () => void;
   onBack: () => void;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => draftOf(entry, newDay));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(entry, newDay, newCategory));
   const [state, setState] = useState<SaveState>({ kind: "idle" });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [promptSkip, setPromptSkip] = useState(0);
@@ -102,6 +113,7 @@ export function EntryEditor({
   callbacks.current = { onSaved, onParked };
   const promptRef = useRef("");
   promptRef.current = entry ? "Write here…" : promptFor(new Date(), promptSkip);
+  const videos = useVideos();
   const [adding, setAdding] = useState(0);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const photoInput = useRef<HTMLInputElement>(null);
@@ -124,22 +136,36 @@ export function EntryEditor({
     onPhotoFiles: (files, at) => addPhotos(files, at),
   });
 
-  /** Resize, encrypt and store the pictures, then place them in the text. */
+  /** Store a still from the video, and start storing the video itself in the background. */
+  async function videoNode(file: File): Promise<{ type: string; attrs: VideoAttrs }> {
+    if (!videos) throw new Error("Videos can't be added here.");
+    const { still, width, height, duration } = await prepareVideo(file);
+    const thumb = still && (await media.put(still.thumb));
+    const poster = still && (await media.put(still.full));
+    return { type: VIDEO_NODE, attrs: { ...videos.add(file), poster, thumb, width, height, duration, caption: "" } };
+  }
+
+  /** Resize, encrypt and store the pictures, then place them (and any videos) in the text. */
   function addPhotos(files: File[], at?: number) {
     if (!files.length) return;
     setPhotoError(null);
     setAdding((n) => n + files.length);
     photoWork.current = photoWork.current.then(async () => {
-      const nodes: { type: string; attrs: PhotoAttrs }[] = [];
+      const nodes: { type: string; attrs: PhotoAttrs | VideoAttrs }[] = [];
       for (const file of files) {
         try {
+          if (isVideoFile(file)) {
+            nodes.push(await videoNode(file));
+            continue;
+          }
           const p = await preparePhoto(file);
           const thumb = await media.put(p.thumb);
           nodes.push({ type: PHOTO_NODE, attrs: { media: await media.put(p.full), thumb, width: p.width, height: p.height, caption: "" } });
         } catch (e) {
-          setPhotoError(e instanceof Error ? e.message : "A photo couldn't be added.");
+          setPhotoError(e instanceof Error ? e.message : "A photo or video couldn't be added.");
+        } finally {
+          setAdding((n) => n - 1);
         }
-        setAdding((n) => n - 1);
       }
       if (!nodes.length) return;
       const ed = editorRef.current;
@@ -288,8 +314,8 @@ export function EntryEditor({
   }
 
   const words = wordCount(`${draft.title} ${docToText(draft.body)}`);
-  const status = adding > 0 ? (adding === 1 ? "Adding photo…" : `Adding ${adding} photos…`) : state.kind === "saving" ? "Saving…" : state.kind === "saved" ? "Saved" : !base.current ? "New entry" : "";
-  const emptyBody = !docToText(draft.body).trim() && !photosIn(draft.body).length;
+  const status = adding > 0 ? (adding === 1 ? "Adding…" : `Adding ${adding} files…`) : state.kind === "saving" ? "Saving…" : state.kind === "saved" ? "Saved" : !base.current ? "New entry" : "";
+  const emptyBody = !docToText(draft.body).trim() && !attachmentsIn(draft.body).length;
   const pickPhotos = () => photoInput.current?.click();
 
   return (
@@ -372,10 +398,10 @@ export function EntryEditor({
         <input
           ref={photoInput}
           type="file"
-          accept={PHOTO_ACCEPT}
+          accept={`${PHOTO_ACCEPT},${VIDEO_ACCEPT}`}
           multiple
           hidden
-          aria-label="Choose photos"
+          aria-label="Choose photos or videos"
           onChange={(e) => {
             addPhotos([...(e.target.files ?? [])]);
             e.target.value = "";
@@ -440,6 +466,7 @@ export function EntryEditor({
         </div>
 
         <section aria-label="About this entry" className="mt-12 flex flex-col gap-6 border-t border-hair pt-6">
+          <CategoryPicker value={draft.category} categories={categories} onChange={(category) => edit({ category })} />
           <MoodPicker value={draft.mood} onChange={(mood) => edit({ mood })} />
           <TagInput value={draft.tags} onChange={(tags) => edit({ tags })} suggestions={tagSuggestions} />
           <label className="flex flex-col gap-1.5">

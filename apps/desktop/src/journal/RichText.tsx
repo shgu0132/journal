@@ -19,7 +19,8 @@ import {
   IconUndo,
 } from "../ui/icons.tsx";
 import { PhotoNode } from "./PhotoBlock.tsx";
-import { photoFilesOf } from "./photo-file.ts";
+import { mediaFilesOf } from "./photo-file.ts";
+import { VideoNode } from "./VideoBlock.tsx";
 
 const SAFE_LINK = /^(https?:\/\/|mailto:)/i;
 
@@ -37,7 +38,7 @@ export function useJournalEditor({
   label: string;
   autofocus: boolean;
   onChange: (doc: unknown) => void;
-  /** Pictures pasted or dropped in; `at` is where they were dropped. */
+  /** Pictures and videos pasted or dropped in; `at` is where they were dropped. */
   onPhotoFiles: (files: File[], at?: number) => void;
 }): Editor | null {
   const changed = useRef(onChange);
@@ -63,6 +64,7 @@ export function useJournalEditor({
       TaskList,
       TaskItem.configure({ nested: true }),
       PhotoNode,
+      VideoNode,
       Placeholder.configure({ placeholder: () => placeholder() }),
     ],
     content: isDoc(content) ? (content as Record<string, unknown>) : "",
@@ -72,13 +74,13 @@ export function useJournalEditor({
     editorProps: {
       attributes: { class: "prose-journal", "aria-label": label, role: "textbox", "aria-multiline": "true" },
       handlePaste: (_view, e) => {
-        const files = photoFilesOf(e.clipboardData);
+        const files = mediaFilesOf(e.clipboardData);
         if (files.length) photos.current(files);
         return files.length > 0;
       },
       handleDrop: (view, e, _slice, moved) => {
         if (moved || view.dragging) return false;
-        const files = photoFilesOf(e.dataTransfer);
+        const files = mediaFilesOf(e.dataTransfer);
         if (!files.length) return false;
         e.preventDefault();
         photos.current(files, view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos);
@@ -195,7 +197,7 @@ export function Toolbar({ editor, onAddPhotos, className = "" }: { editor: Edito
 
   return (
     <div className={`flex items-center gap-0.5 overflow-x-auto ${className}`} role="toolbar" aria-label="Formatting">
-      <ToolButton label="Add photos" onClick={onAddPhotos}>
+      <ToolButton label="Add photos or videos" onClick={onAddPhotos}>
         <IconPhoto />
       </ToolButton>
       <Sep />

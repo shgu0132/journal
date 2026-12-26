@@ -1,4 +1,5 @@
 import { MAX_MEDIA_BYTES } from "@journal/vault";
+import { decodeHeic, isHeic } from "../import/heic.ts";
 
 /*
  * Pictures are redrawn before they are stored. That caps their size and
@@ -8,6 +9,8 @@ import { MAX_MEDIA_BYTES } from "@journal/vault";
 
 /** What the file picker offers. iPhones convert HEIC to JPEG when HEIC isn't listed. */
 export const PHOTO_ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
+/** Windows often doesn't know the type of .mov files, so names are listed too. */
+export const VIDEO_ACCEPT = "video/mp4,video/quicktime,video/webm,.mov,.mp4,.m4v,.webm";
 
 const FULL_EDGE = 2048;
 const THUMB_EDGE = 480;
@@ -26,8 +29,8 @@ export function fitWithin(width: number, height: number, edge: number): { width:
   return { width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)) };
 }
 
-function draw(bitmap: ImageBitmap, edge: number, background?: string): HTMLCanvasElement {
-  const size = fitWithin(bitmap.width, bitmap.height, edge);
+function draw(source: ImageBitmap | HTMLVideoElement, edge: number, background?: string): HTMLCanvasElement {
+  const size = source instanceof HTMLVideoElement ? fitWithin(source.videoWidth, source.videoHeight, edge) : fitWithin(source.width, source.height, edge);
   const canvas = document.createElement("canvas");
   canvas.width = size.width;
   canvas.height = size.height;
@@ -38,7 +41,7 @@ function draw(bitmap: ImageBitmap, edge: number, background?: string): HTMLCanva
     ctx.fillRect(0, 0, size.width, size.height);
   }
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(bitmap, 0, 0, size.width, size.height);
+  ctx.drawImage(source, 0, 0, size.width, size.height);
   return canvas;
 }
 
@@ -65,7 +68,10 @@ export async function preparePhoto(file: Blob & { name?: string }): Promise<Prep
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   } catch {
-    throw new Error(`${name} can't be opened here. Use a JPEG, PNG, WebP or GIF picture.`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const converted = isHeic(bytes) ? await decodeHeic(bytes).catch(() => null) : null;
+    if (converted) bitmap = converted;
+    else throw new Error(`${name} can't be opened here. Use a JPEG, PNG, WebP or GIF picture.`);
   }
   try {
     const canvas = draw(bitmap, FULL_EDGE);
@@ -80,9 +86,16 @@ export async function preparePhoto(file: Blob & { name?: string }): Promise<Prep
   }
 }
 
-/** Picture files in a paste or a drop. Copied text that carries a picture along (Word, Excel) counts as text. */
-export function photoFilesOf(data: DataTransfer | null): File[] {
+/** The frame a video is showing, as a picture and a small preview. */
+export async function stillOf(video: HTMLVideoElement): Promise<{ full: Uint8Array; thumb: Uint8Array }> {
+  return { full: await encode(draw(video, 1280), "image/jpeg", 0.82), thumb: await encode(draw(video, THUMB_EDGE), "image/jpeg", 0.72) };
+}
+
+export const isVideoFile = (f: File): boolean => f.type.startsWith("video/") || (!f.type && /\.(mov|mp4|m4v|webm)$/i.test(f.name));
+
+/** Picture and video files in a paste or a drop. Copied text that carries a picture along (Word, Excel) counts as text. */
+export function mediaFilesOf(data: DataTransfer | null): File[] {
   if (!data) return [];
   if (data.getData("text/plain").trim()) return [];
-  return [...data.files].filter((f) => f.type.startsWith("image/"));
+  return [...data.files].filter((f) => f.type.startsWith("image/") || isVideoFile(f));
 }

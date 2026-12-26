@@ -236,7 +236,8 @@ body {
   outline: 2px solid var(--color-brass);
   outline-offset: 3px;
 }
-.prose-journal .photo-frame img {
+.prose-journal .photo-frame img,
+.prose-journal .photo-frame video {
   display: block;
   width: 100%;
   height: 100%;

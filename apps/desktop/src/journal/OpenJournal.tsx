@@ -10,9 +10,12 @@ import {
   type VaultFs,
 } from "@journal/vault";
 import type { Platform } from "../platform/index.ts";
+import { ImportApple } from "../import/ImportApple.tsx";
 import { Settings } from "../screens/Settings.tsx";
 import { Journal } from "./Journal.tsx";
 import { PhotoCache, PhotoProvider } from "./photos.tsx";
+import { VideoLibrary } from "./video-library.ts";
+import { VideoProvider } from "./videos.tsx";
 
 const DEVICE_ID = "journal.deviceId";
 
@@ -36,6 +39,7 @@ export function OpenJournal({
   platform,
   session,
   fs,
+  updateReady,
   autoLockMinutes,
   onAutoLockChange,
   onLock,
@@ -44,6 +48,7 @@ export function OpenJournal({
   platform: Platform;
   session: UnlockedVault;
   fs: VaultFs;
+  updateReady: boolean;
   autoLockMinutes: number;
   onAutoLockChange: (m: number) => void;
   onLock: () => void;
@@ -52,9 +57,10 @@ export function OpenJournal({
   const store = useMemo(() => new FileEntryStore(fs, session), [fs, session]);
   const photos = useMemo(() => new PhotoCache(new FileMediaStore(fs, session)), [fs, session]);
   useEffect(() => () => photos.clear(), [photos]);
+  const videos = useMemo(() => new VideoLibrary(photos.store), [photos]);
   const locks = useMemo(() => new DeviceLocks(fs, session, deviceId(), deviceLabel(platform)), [fs, session, platform]);
   const [others, setOthers] = useState<DeviceLock[]>([]);
-  const [view, setView] = useState<"journal" | "settings">("journal");
+  const [view, setView] = useState<"journal" | "settings" | "import">("journal");
 
   // Announce this device, keep the lock fresh, and watch for other devices.
   useEffect(() => {
@@ -80,22 +86,27 @@ export function OpenJournal({
     };
   }, [locks]);
 
-  if (view === "settings") {
-    return (
-      <Settings
-        session={session}
-        fs={fs}
-        autoLockMinutes={autoLockMinutes}
-        onAutoLockChange={onAutoLockChange}
-        onBack={() => setView("journal")}
-        onChangeKeys={onChangeKeys}
-        canChangeKeys={platform.canReplaceKeys}
-      />
-    );
-  }
+  // One provider around both views, so a video goes on being stored while Settings is open.
   return (
-    <PhotoProvider cache={photos}>
-      <Journal store={store} media={photos.store} vaultId={session.header.vaultId} otherDevices={others} onLock={onLock} onOpenSettings={() => setView("settings")} />
-    </PhotoProvider>
+    <VideoProvider library={videos}>
+      {view === "import" ? (
+        <ImportApple store={store} media={photos.store} session={session} onBack={() => setView("journal")} />
+      ) : view === "settings" ? (
+        <Settings
+          session={session}
+          fs={fs}
+          autoLockMinutes={autoLockMinutes}
+          onAutoLockChange={onAutoLockChange}
+          onBack={() => setView("journal")}
+          onImport={() => setView("import")}
+          onChangeKeys={onChangeKeys}
+          canChangeKeys={platform.canReplaceKeys}
+        />
+      ) : (
+        <PhotoProvider cache={photos}>
+          <Journal store={store} media={photos.store} vaultId={session.header.vaultId} otherDevices={others} updateReady={updateReady} onLock={onLock} onOpenSettings={() => setView("settings")} />
+        </PhotoProvider>
+      )}
+    </VideoProvider>
   );
 }

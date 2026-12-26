@@ -6,9 +6,11 @@ import {
   MAX_MEDIA_BYTES,
   MEDIA_GRACE_MS,
   MemoryFs,
+  VIDEO_PART_BYTES,
   VaultLockedError,
   createVault,
   sniffImage,
+  sniffVideo,
   sweepMedia,
   type UnlockedVault,
 } from "./index.ts";
@@ -66,11 +68,57 @@ describe("photo files", () => {
   });
 });
 
+describe("videos", () => {
+  const ftyp = (brand: string) => new TextEncoder().encode(`\0\0\0\x14ftyp${brand}\0\0\0\0`);
+  const videoBody = (parts: string[], extra = {}) => ({ type: "doc", content: [{ type: "video", attrs: { parts, size: 9, poster: null, thumb: null, caption: "", ...extra } }] });
+
+  it("round-trips a piece, and never mixes pieces up with pictures or each other", async () => {
+    const [a, b] = [crypto.randomUUID(), crypto.randomUUID()];
+    const bytes = randomBytes(40_000);
+    await media.putPart(a, bytes);
+    await media.putPart(b, jpeg());
+    expect(await media.getPart(a)).toEqual(bytes);
+    await expect(media.get(b)).rejects.toMatchObject({ kind: "damaged" });
+    fs.files.set(`media/${a}.jmed`, JSON.stringify({ ...JSON.parse(fs.files.get(`media/${b}.jmed`)!), id: a }));
+    await expect(media.getPart(a)).rejects.toMatchObject({ kind: "damaged" });
+    await expect(media.getPart(await media.put(jpeg()))).rejects.toMatchObject({ kind: "damaged" });
+    await expect(media.getPart(crypto.randomUUID())).rejects.toMatchObject({ kind: "missing" });
+    await expect(media.putPart("../vault", bytes)).rejects.toBeInstanceOf(Error);
+    await expect(media.putPart(a, new Uint8Array(VIDEO_PART_BYTES + 1))).rejects.toMatchObject({ kind: "unsupported" });
+  });
+
+  it("knows videos by content, and doesn't take HEIC pictures or web pages for one", () => {
+    expect(sniffVideo(ftyp("qt  "))).toBe("video/quicktime");
+    expect(sniffVideo(ftyp("isom"))).toBe("video/mp4");
+    expect(sniffVideo(ftyp("mp42"))).toBe("video/mp4");
+    expect(sniffVideo(ftyp("heic"))).toBeNull();
+    expect(sniffVideo(ftyp("avif"))).toBeNull();
+    expect(sniffVideo(new TextEncoder().encode("<html>"))).toBeNull();
+    expect(sniffVideo(new Uint8Array())).toBeNull();
+  });
+
+  it("marks the entry for newer apps only, and keeps every piece while it's used", async () => {
+    const parts = [crypto.randomUUID(), crypto.randomUUID()];
+    for (const p of parts) await media.putPart(p, randomBytes(10));
+    const poster = await media.put(jpeg());
+    const e = await entries.create({ title: "", body: videoBody(parts, { poster }), entryDate: at, category: "Trips" });
+    expect(e.schema).toBe(4);
+    const old = Object.fromEntries([...parts, poster].map((id) => [id, "2020-01-01T00:00:00.000Z"]));
+    await sweepMedia(media, await entries.load(), old, new Date());
+    expect(await media.list()).toHaveLength(3);
+    // Even if one id in the list is junk, the good ones still count as used.
+    await entries.save({ ...e, body: videoBody([...parts, "junk"], { poster }) });
+    await sweepMedia(media, await entries.load(), old, new Date());
+    expect(await media.list()).toHaveLength(3);
+  });
+});
+
 describe("after locking", () => {
   it("writes nothing, instead of encrypting with the wiped key", async () => {
     vault.lock();
     await expect(entries.create({ title: "secret", body: {}, entryDate: at })).rejects.toBeInstanceOf(VaultLockedError);
     await expect(media.put(jpeg())).rejects.toBeInstanceOf(VaultLockedError);
+    await expect(media.putPart(crypto.randomUUID(), jpeg())).rejects.toBeInstanceOf(VaultLockedError);
     expect(fs.files.size).toBe(0);
   });
 });

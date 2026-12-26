@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { fromUtf8, open, seal, utf8 } from "@journal/crypto";
-import { EntrySchema, type Entry } from "@journal/shared";
+import { EntrySchema, NEWEST_SCHEMA, type Entry } from "@journal/shared";
 import { assertUnlocked, type UnlockedVault } from "./header.ts";
 import { pad, unpad } from "./padding.ts";
 
@@ -30,6 +30,14 @@ export class EntryFileError extends Error {
   }
 }
 
+/** Readable, but it holds something this version of the app doesn't know about. */
+export class NewerEntryError extends EntryFileError {
+  constructor() {
+    super("Made with a newer version of Journal");
+    this.name = "NewerEntryError";
+  }
+}
+
 export async function encryptEntry(vault: UnlockedVault, entry: Entry): Promise<string> {
   const valid = EntrySchema.parse(entry);
   assertUnlocked(vault);
@@ -49,7 +57,9 @@ export async function decryptEntry(vault: UnlockedVault, fileText: string, expec
   if (file.id !== expectedId) throw new EntryFileError("Entry file was renamed");
   const plain = unpad(await open(vault.entryKey, file, entryAad(vault.header.vaultId, file.id)));
   if (!plain) throw new EntryFileError("Entry is truncated");
-  const entry = EntrySchema.parse(JSON.parse(fromUtf8(plain)));
+  const raw = JSON.parse(fromUtf8(plain)) as { schema?: unknown } | null;
+  if (typeof raw?.schema === "number" && raw.schema > NEWEST_SCHEMA) throw new NewerEntryError();
+  const entry = EntrySchema.parse(raw);
   if (entry.id !== expectedId || entry.userId !== vault.header.userId) {
     throw new EntryFileError("Entry does not belong to this vault");
   }

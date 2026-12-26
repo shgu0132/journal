@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Page } from "playwright-core";
 import { createServer } from "vite";
-import { PASSWORD, check, launch, samplePhoto, watchErrors } from "./support.ts";
+import { PASSWORD, check, launch, samplePhoto, sampleVideo, watchErrors } from "./support.ts";
 
 /*
  * The interface at phone, tablet and desktop widths and in dark mode, on the
@@ -64,6 +64,7 @@ async function walk(url: string, name: string, viewport: { width: number; height
   const browser = await launch();
   try {
     const page = await browser.newPage({ viewport, colorScheme });
+    page.setDefaultTimeout(15_000);
     const errors = watchErrors(page);
     const shot = async (n: string) => {
       if (!shots) return;
@@ -79,7 +80,7 @@ async function walk(url: string, name: string, viewport: { width: number; height
     await page.getByRole("button", { name: /Slow Sunday/ }).click();
     await page.getByLabel("Entry", { exact: true }).click();
     const picker = page.waitForEvent("filechooser");
-    await page.getByRole("button", { name: "Add photos" }).filter({ visible: true }).click();
+    await page.getByRole("button", { name: "Add photos or videos" }).filter({ visible: true }).click();
     await (await picker).setFiles(await samplePhoto(page));
     await page.locator(".photo img").click();
     // Typed key by key with the photo selected: it must become the caption, not replace the photo.
@@ -91,7 +92,7 @@ async function walk(url: string, name: string, viewport: { width: number; height
     check(box.x >= 0 && box.x + box.width <= viewport.width && Math.abs(box.width / box.height - 1.5) < 0.02, "a photo fits the page and keeps its shape");
     await shot("photo");
     // A tall one, with its caption box on the same screen.
-    await page.getByLabel("Choose photos").setInputFiles(await samplePhoto(page, 1500, 2000));
+    await page.getByLabel("Choose photos or videos").setInputFiles(await samplePhoto(page, 1500, 2000));
     await page.waitForFunction(() => document.querySelectorAll(".photo img").length === 2);
     const tall = (await page.locator(".photo").last().boundingBox())!;
     check(tall.height < viewport.height * 0.75, "a tall photo and its caption fit on one screen");
@@ -99,9 +100,28 @@ async function walk(url: string, name: string, viewport: { width: number; height
     await page.keyboard.type("Pier", { delay: 20 });
     check((await page.getByLabel("Photo caption").last().inputValue()) === "Pier" && (await page.getByLabel("Photo caption").first().inputValue()) === "Harbour at dusk", "each photo keeps its own caption");
     await shot("photo-tall");
+    // A video on its own entry, so the list has to show its still.
+    if (viewport.width < 768) await page.getByRole("button", { name: "Entries" }).click();
+    await page.getByRole("button", { name: /A hard meeting/ }).click();
+    await page.getByLabel("Choose photos or videos").setInputFiles(await sampleVideo(page));
+    await page.locator(".video img").waitFor();
+    const still = (await page.locator(".video .photo-frame").boundingBox())!;
+    check(still.x >= 0 && still.x + still.width <= viewport.width && Math.abs(still.width / still.height - 16 / 9) < 0.03, "a video shows a still that fits the page");
+    await page.locator(".video img").click({ position: { x: 12, y: 12 } });
+    await page.keyboard.type("Waves", { delay: 20 });
+    check((await page.getByLabel("Video caption").inputValue()) === "Waves" && (await page.locator(".video").count()) === 1, "typing on a video writes its caption");
+    await shot("video");
+    await page.getByRole("button", { name: "Play video: Waves" }).click();
+    await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>(".video video")?.currentTime ?? 0) > 0.2);
+    await page.locator(".video video").focus();
+    await page.keyboard.press("Space");
+    check((await page.locator(".video video").count()) === 1 && (await page.getByLabel("Video caption").inputValue()) === "Waves", "the player's keys don't reach the text");
+    await shot("video-playing");
     await page.waitForTimeout(1500); // autosave
     await page.getByText("Saved").waitFor();
     if (viewport.width < 768) await page.getByRole("button", { name: "Entries" }).click();
+    await page.getByRole("button", { name: /A hard meeting/ }).locator("img").waitFor();
+    check(true, "the list shows a preview of the video");
     await page.getByRole("button", { name: /Slow Sunday/ }).locator("img").waitFor();
     check(true, "the list shows a preview of the photo");
     await shot("timeline");
@@ -112,7 +132,42 @@ async function walk(url: string, name: string, viewport: { width: number; height
 
     await page.getByRole("radio", { name: "Bookmarked" }).click();
     check((await page.getByRole("button", { name: /Slow Sunday|A hard meeting|Leaving/ }).count()) === 1, "the bookmark filter shows one entry");
-    await page.getByRole("radio", { name: "All entries" }).click();
+    await page.getByRole("radio", { name: "All", exact: true }).click();
+
+    // Categories: name one, cancel one, file another entry by picking it, then show only those.
+    const narrow = viewport.width < 768;
+    const back = async () => narrow && (await page.getByRole("button", { name: "Entries" }).click());
+    await page.getByRole("button", { name: /A hard meeting/ }).click();
+    const field = page.getByLabel("Category", { exact: true });
+    await field.selectOption("New category…");
+    await page.keyboard.type("Oops");
+    await page.keyboard.press("Escape");
+    check((await field.locator("option:checked").textContent()) === "No category", "a category name can be cancelled");
+    await field.selectOption("New category…");
+    await page.keyboard.type("Self-care");
+    await page.keyboard.press("Enter");
+    check((await field.locator("option:checked").textContent()) === "Self-care", "a new category is chosen for the entry");
+    await shot("category-field");
+    await page.waitForTimeout(1500); // autosave
+    await page.getByText("Saved").waitFor();
+    await back();
+    await page.getByRole("button", { name: /Leaving the phone/ }).click();
+    await field.selectOption("Self-care");
+    await page.waitForTimeout(1500);
+    await page.getByText("Saved").waitFor();
+    await back();
+    const showOnly = async (name: string) =>
+      viewport.width >= 1024
+        ? page.getByRole("region", { name: "Categories" }).getByRole("button", { name }).click()
+        : page.getByLabel("Show category").selectOption({ label: (await page.getByLabel("Show category").locator("option").allTextContents()).find((t) => t.startsWith(name))! });
+    await showOnly("Self-care");
+    check((await page.getByRole("button", { name: /Slow Sunday|A hard meeting|Leaving/ }).count()) === 2, "choosing a category shows only its entries");
+    await shot("category");
+    await page.getByRole("button", { name: "New entry" }).filter({ visible: true }).first().click();
+    check((await field.locator("option:checked").textContent()) === "Self-care", "a new entry starts in the category being shown");
+    await back();
+    await showOnly("All entries");
+    check((await page.getByRole("button", { name: /Slow Sunday|A hard meeting|Leaving/ }).count()) === 3, "all entries come back");
 
     await page.getByRole("button", { name: "Calendar" }).first().click();
     // Early in a month some of these days belong to the previous one.

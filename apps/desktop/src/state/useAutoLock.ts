@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
+import { ADDING, PLAYING } from "./activity.ts";
 
-const ACTIVITY = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+const ACTIVITY = ["pointerdown", "keydown", "wheel", "touchstart", PLAYING, ADDING] as const;
 /** Hidden (minimised, other app in front on mobile) this long also locks. */
 const HIDDEN_LIMIT_MS = 60_000;
 
@@ -22,11 +23,16 @@ export function useAutoLock(active: boolean, minutes: number, onLock: () => void
       else if (hiddenAt && Date.now() - hiddenAt > HIDDEN_LIMIT_MS) lockRef.current();
       else arm();
     };
+    const onAdding = () => {
+      if (hiddenAt) hiddenAt = Date.now();
+    };
     arm();
+    window.addEventListener(ADDING, onAdding);
     for (const ev of ACTIVITY) window.addEventListener(ev, arm, { passive: true });
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.clearTimeout(timer);
+      window.removeEventListener(ADDING, onAdding);
       for (const ev of ACTIVITY) window.removeEventListener(ev, arm);
       document.removeEventListener("visibilitychange", onVisibility);
     };
