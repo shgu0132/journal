@@ -16,7 +16,7 @@ import type { UnlockedVault } from "./header.ts";
  * ------------------------------------------------------------------------- */
 
 export type NewEntry = Pick<Entry, "title" | "body" | "entryDate"> &
-  Partial<Pick<Entry, "bookmarked" | "tags" | "category" | "mood" | "location">>;
+  Partial<Pick<Entry, "id" | "bookmarked" | "tags" | "category" | "mood" | "location">>;
 
 export interface Conflict {
   id: string;
@@ -50,9 +50,18 @@ export class EntryConflictError extends Error {
   }
 }
 
+/** An entry with the id asked for is already there. It is left as it is. */
+export class EntryExistsError extends Error {
+  constructor() {
+    super("This entry is already in the journal.");
+    this.name = "EntryExistsError";
+  }
+}
+
 export interface EntryStore {
   load(): Promise<LoadResult>;
   get(id: string): Promise<Entry | null>;
+  /** `input.id` is for imports (see importedEntryId); otherwise the entry gets a random one. */
   create(input: NewEntry): Promise<Entry>;
   /** Save `entry`, which was read at `entry.version`. Returns it at the next version. */
   save(entry: Entry): Promise<Entry>;
@@ -131,9 +140,10 @@ export class FileEntryStore implements EntryStore {
 
   async create(input: NewEntry): Promise<Entry> {
     const at = this.now().toISOString();
+    if (input.id && (await this.fs.exists(path(entryFileName(input.id))))) throw new EntryExistsError();
     const entry: Entry = {
       schema: 1,
-      id: crypto.randomUUID(),
+      id: input.id ?? crypto.randomUUID(),
       userId: this.vault.header.userId,
       title: input.title,
       body: input.body,

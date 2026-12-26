@@ -161,6 +161,7 @@ const INFO = {
   media: "journal/v1/media-key",
   mac: "journal/v1/header-mac",
   totp: "journal/v1/totp-key",
+  importId: "journal/v1/import-id",
 };
 
 const totpAad = (vaultId: string) => `journal/v1/totp|${vaultId}`;
@@ -206,6 +207,22 @@ async function makeSession(header: VaultHeader, dek: Bytes): Promise<UnlockedVau
       wipe(dek);
     },
   };
+}
+
+/**
+ * The id an imported entry gets, always the same for the same `identity`, so
+ * importing twice can't make a second copy. Keyed, so file names in the
+ * folder say nothing about what was imported, or that it was.
+ */
+export async function importedEntryId(vault: UnlockedVault, identity: string): Promise<string> {
+  assertUnlocked(vault);
+  const key = await hkdf(vault.dek, new Uint8Array(0), INFO.importId);
+  const b = (await hmacSha256(key, utf8(identity))).slice(0, 16);
+  wipe(key);
+  b[6] = (b[6]! & 0x0f) | 0x40; // shaped like a random UUID
+  b[8] = (b[8]! & 0x3f) | 0x80;
+  const hex = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }
 
 interface SlotContext {

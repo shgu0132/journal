@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { Entry } from "@journal/shared";
 import { sweepMedia, type DeviceLock, type EntryStore, type LoadResult, type MediaStore, type UnusedSince } from "@journal/vault";
 import { Button, Notice } from "../ui/controls.tsx";
-import { IconCalendar, IconInsights, IconJournal, IconLock, IconPlus, IconSearch, IconShield } from "../ui/icons.tsx";
+import { IconCalendar, IconInsights, IconJournal, IconLock, IconPlus, IconSearch, IconSettings } from "../ui/icons.tsx";
 import { CalendarView } from "./CalendarView.tsx";
 import { ALL, categoryCounts, currentFilter, inCategory, type CategoryFilter } from "./categories.ts";
 import { CategoryList, CategorySelect } from "./CategoryPicker.tsx";
@@ -80,14 +80,20 @@ export function Journal({
   const [query, setQuery] = useState("");
   const [focusMode, setFocusMode] = useState(false);
 
+  /** Entries ticked to be filed together; null when not choosing. */
+  const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const [filing, setFiling] = useState<{ busy: boolean; message: string | null }>({ busy: false, message: null });
+
   const entries = data?.entries ?? [];
   const categories = useMemo(() => categoryCounts(entries), [entries]);
   const category = currentFilter(chosen, entries);
   // Writing while a category is showing files the new entry there.
   const newCategory = view === "journal" && category.kind === "one" ? category.name : "";
 
-  const openEditor = (entry: Entry | null, newDay = dayKeyOf(new Date())) =>
+  const openEditor = (entry: Entry | null, newDay = dayKeyOf(new Date())) => {
+    setPicked(null);
     setOpen((o) => ({ key: (o?.key ?? 0) + 1, entry, id: entry?.id ?? null, newDay, newCategory }));
+  };
   const closeEditor = () => {
     setOpen(null);
     setFocusMode(false);
@@ -155,6 +161,28 @@ export function Journal({
     setFocusMode(false);
   };
 
+  /** Put the ticked entries that are showing in one category ("" for none). */
+  async function fileTogether(ids: string[], name: string) {
+    setFiling({ busy: true, message: "Filing…" });
+    let failed = 0;
+    for (const id of ids) {
+      try {
+        const now = await store.get(id); // as it is on disk, in case another device changed it
+        if (!now) throw new Error("gone");
+        if ((now.category ?? "") === name) continue;
+        const { category: _, ...rest } = now;
+        upsert(await store.save(name ? { ...rest, category: name } : rest), -1);
+      } catch {
+        failed++;
+      }
+    }
+    const moved = ids.length - failed;
+    const what = `${moved} ${moved === 1 ? "entry" : "entries"}`;
+    setFiling({ busy: false, message: (name ? `${what} in ${name}.` : `${what} without a category.`) + (failed ? ` ${failed} couldn't be changed; try again.` : "") });
+    setPicked((p) => p && new Set());
+    if (failed) void reload();
+  }
+
   const suggestions = useMemo(() => tagCounts(entries).map((t) => t.tag), [entries]);
 
   if (reviewing && data && data.conflicts.length > 0) {
@@ -165,6 +193,7 @@ export function Journal({
   const wide = view === "insights" && !editing;
   const go = (v: View) => {
     setView(v);
+    setPicked(null);
     if (v === "insights") closeEditor();
   };
   const showCategory = (f: CategoryFilter) => {
@@ -227,6 +256,27 @@ export function Journal({
             openId={openId}
             onOpen={openEntry}
             onNew={() => openEditor(null)}
+            onPick={() => {
+              closeEditor(); // saves what's pending
+              setFiling({ busy: false, message: null });
+              setPicked(new Set());
+            }}
+            picking={
+              picked && {
+                ids: picked,
+                onChange: (ids) => {
+                  setFiling({ busy: false, message: null });
+                  setPicked(ids);
+                },
+                categories: categories.map((c) => c.name),
+                ...filing,
+                onFile: (name) => {
+                  const showing = inCategory(entries, category).filter((e) => filter === "all" || e.bookmarked);
+                  void fileTogether(showing.filter((e) => picked.has(e.id)).map((e) => e.id), name);
+                },
+                onDone: () => setPicked(null),
+              }
+            }
           />
         );
       case "calendar":
@@ -295,9 +345,9 @@ export function Journal({
           </ul>
           {categories.length > 0 && <CategoryList entries={entries} categories={categories} value={category} active={view === "journal"} onChange={showCategory} />}
           <div className="mt-auto flex shrink-0 flex-col gap-1 pt-3">
-            <button type="button" onClick={onOpenSettings} aria-label="Security" title="Security" className={`${railItem} text-quiet hover:bg-sheet hover:text-ink`}>
-              <IconShield />
-              <span className="hidden lg:inline">Security</span>
+            <button type="button" onClick={onOpenSettings} aria-label="Settings" title="Settings" className={`${railItem} text-quiet hover:bg-sheet hover:text-ink`}>
+              <IconSettings />
+              <span className="hidden lg:inline">Settings</span>
             </button>
             <button type="button" onClick={onLock} aria-label="Lock" title="Lock" className={`${railItem} text-quiet hover:bg-sheet hover:text-ink`}>
               <IconLock />
@@ -312,8 +362,8 @@ export function Journal({
         {!editing && (
           <header className="flex min-h-14 items-center gap-1 border-b border-hair pr-2 pl-5 md:hidden">
             <h1 className="flex-1 font-serif text-step-1">{NAV.find((n) => n.view === view)!.label}</h1>
-            <button type="button" onClick={onOpenSettings} aria-label="Security" className="grid size-11 place-items-center rounded-lg text-quiet hover:text-ink">
-              <IconShield />
+            <button type="button" onClick={onOpenSettings} aria-label="Settings" className="grid size-11 place-items-center rounded-lg text-quiet hover:text-ink">
+              <IconSettings />
             </button>
             <button type="button" onClick={onLock} aria-label="Lock" className="grid size-11 place-items-center rounded-lg text-quiet hover:text-ink">
               <IconLock />
@@ -379,7 +429,7 @@ export function Journal({
         )}
       </div>
 
-      {!editing && (view === "journal" || view === "calendar") && (
+      {!editing && !picked && (view === "journal" || view === "calendar") && (
         <button
           type="button"
           aria-label="New entry"

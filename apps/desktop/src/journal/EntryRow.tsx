@@ -31,6 +31,7 @@ export function EntryRow({
   title,
   snippet,
   showYear,
+  ticked,
 }: {
   entry: Entry;
   selected: boolean;
@@ -39,6 +40,8 @@ export function EntryRow({
   title?: ReactNode;
   snippet?: ReactNode;
   showYear?: boolean;
+  /** Set while choosing several entries: whether this one is chosen. */
+  ticked?: boolean;
 }) {
   const d = new Date(entry.entryDate);
   const media = attachmentsIn(entry.body)[0];
@@ -47,10 +50,19 @@ export function EntryRow({
     <button
       type="button"
       onClick={onOpen}
-      aria-current={selected ? "true" : undefined}
+      {...(ticked === undefined ? { "aria-current": selected ? "true" : undefined } : { role: "checkbox", "aria-checked": ticked })}
       className={`group relative flex w-full gap-4 px-5 py-3.5 text-left transition-colors hover:bg-sheet ${selected ? "bg-sheet" : ""}`}
     >
       {selected && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-brass" />}
+      {ticked !== undefined && (
+        <span aria-hidden className={`grid size-5 shrink-0 place-items-center self-center rounded border ${ticked ? "border-ink bg-ink text-mist" : "border-quiet"}`}>
+          {ticked && (
+            <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m3.5 8.5 3 3 6-7" />
+            </svg>
+          )}
+        </span>
+      )}
       <span className="flex w-10 shrink-0 flex-col items-center pt-0.5 leading-none">
         <span className="text-step--1 text-quiet">{d.toLocaleDateString(undefined, { weekday: "short" })}</span>
         <span className="mt-1 font-serif text-step-2" style={{ fontVariationSettings: '"opsz" 36' }}>

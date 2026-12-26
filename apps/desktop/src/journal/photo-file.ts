@@ -1,4 +1,5 @@
 import { MAX_MEDIA_BYTES } from "@journal/vault";
+import { decodeHeic, isHeic } from "../import/heic.ts";
 
 /*
  * Pictures are redrawn before they are stored. That caps their size and
@@ -67,7 +68,10 @@ export async function preparePhoto(file: Blob & { name?: string }): Promise<Prep
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   } catch {
-    throw new Error(`${name} can't be opened here. Use a JPEG, PNG, WebP or GIF picture.`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const converted = isHeic(bytes) ? await decodeHeic(bytes).catch(() => null) : null;
+    if (converted) bitmap = converted;
+    else throw new Error(`${name} can't be opened here. Use a JPEG, PNG, WebP or GIF picture.`);
   }
   try {
     const canvas = draw(bitmap, FULL_EDGE);

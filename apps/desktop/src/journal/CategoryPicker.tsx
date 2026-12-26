@@ -3,11 +3,26 @@ import type { Entry } from "@journal/shared";
 import { Button } from "../ui/controls.tsx";
 import { ALL, inCategory, matchCategory, type CategoryCount, type CategoryFilter } from "./categories.ts";
 
-const field = "min-h-11 w-full min-w-0 rounded-lg border border-hair bg-sheet px-3 focus:border-brass focus:outline-none";
+const field = "min-h-11 w-full min-w-0 rounded-lg border border-hair bg-sheet px-3 disabled:opacity-50 focus:border-brass focus:outline-none";
 const NEW = "new";
 
 /** The entry's category: one of those in use, or a new one. */
-export function CategoryPicker({ value, categories, onChange }: { value: string; categories: string[]; onChange: (name: string) => void }) {
+export function CategoryPicker({
+  value,
+  categories,
+  label = "Category",
+  prompt,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  categories: string[];
+  label?: string;
+  /** For several entries at once: shown first, since there's no one current value. */
+  prompt?: string;
+  disabled?: boolean;
+  onChange: (name: string) => void;
+}) {
   const id = useId();
   const [naming, setNaming] = useState(false);
   const [text, setText] = useState("");
@@ -23,7 +38,7 @@ export function CategoryPicker({ value, categories, onChange }: { value: string;
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor={id} className="font-medium">
-        Category
+        {label}
       </label>
       {naming ? (
         <div className="flex items-center gap-2">
@@ -52,11 +67,17 @@ export function CategoryPicker({ value, categories, onChange }: { value: string;
       ) : (
         <select
           id={id}
-          value={value ? `c:${value}` : ""}
+          disabled={disabled}
+          value={value ? `c:${value}` : prompt ? "prompt" : "c:"}
           onChange={(e) => (e.target.value === NEW ? setNaming(true) : onChange(e.target.value.slice(2)))}
           className={field}
         >
-          <option value="">No category</option>
+          {prompt && (
+            <option value="prompt" disabled>
+              {prompt}
+            </option>
+          )}
+          <option value="c:">No category</option>
           {names.map((n) => (
             <option key={n} value={`c:${n}`}>
               {n}

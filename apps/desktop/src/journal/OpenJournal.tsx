@@ -10,6 +10,7 @@ import {
   type VaultFs,
 } from "@journal/vault";
 import type { Platform } from "../platform/index.ts";
+import { ImportApple } from "../import/ImportApple.tsx";
 import { Settings } from "../screens/Settings.tsx";
 import { Journal } from "./Journal.tsx";
 import { PhotoCache, PhotoProvider } from "./photos.tsx";
@@ -59,7 +60,7 @@ export function OpenJournal({
   const videos = useMemo(() => new VideoLibrary(photos.store), [photos]);
   const locks = useMemo(() => new DeviceLocks(fs, session, deviceId(), deviceLabel(platform)), [fs, session, platform]);
   const [others, setOthers] = useState<DeviceLock[]>([]);
-  const [view, setView] = useState<"journal" | "settings">("journal");
+  const [view, setView] = useState<"journal" | "settings" | "import">("journal");
 
   // Announce this device, keep the lock fresh, and watch for other devices.
   useEffect(() => {
@@ -88,13 +89,16 @@ export function OpenJournal({
   // One provider around both views, so a video goes on being stored while Settings is open.
   return (
     <VideoProvider library={videos}>
-      {view === "settings" ? (
+      {view === "import" ? (
+        <ImportApple store={store} media={photos.store} session={session} onBack={() => setView("journal")} />
+      ) : view === "settings" ? (
         <Settings
           session={session}
           fs={fs}
           autoLockMinutes={autoLockMinutes}
           onAutoLockChange={onAutoLockChange}
           onBack={() => setView("journal")}
+          onImport={() => setView("import")}
           onChangeKeys={onChangeKeys}
           canChangeKeys={platform.canReplaceKeys}
         />

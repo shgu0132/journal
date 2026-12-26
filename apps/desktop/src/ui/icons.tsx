@@ -27,6 +27,13 @@ export const IconCalendar = (p: P) => (
     <path d="M3.5 10h17M8 3v4M16 3v4" />
   </svg>
 );
+export const IconSettings = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 7.5h9M18 7.5h2M4 16.5h2M11 16.5h9" />
+    <circle cx="15.5" cy="7.5" r="2.25" />
+    <circle cx="8.5" cy="16.5" r="2.25" />
+  </svg>
+);
 export const IconPlay = (p: P) => (
   <svg {...base(p)}>
     <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" />

@@ -65,6 +65,8 @@ Not protected: how many entries there are, their rough sizes (in 1 KiB steps), a
 - Argon2id runs in a Web Worker. The password is handed over as bytes and wiped after use.
 - Photos are redrawn before they're stored, which removes location and camera details. Only JPEG, PNG, WebP and GIF are accepted, checked by content. Pasted web pages can't add pictures from the internet.
 - Videos are stored unchanged, including the place and time the camera wrote into them. That is encrypted like the rest, but it is in any copy saved out of the journal. A video is decrypted in memory only when it is played, and released when it leaves the screen. A browser may move large data from memory to its own temporary files.
+- An Apple Journal export is read inside the page as inert data: its scripts don't run, nothing it links to is loaded, and only text, known styles, `http(s)` and `mailto` links, and checked photos and videos are taken. The export itself is plain text on the disk; the app asks for it to be deleted afterwards. An imported entry's id is an HMAC under a key from the DEK, so file names don't show what was imported.
+- HEIC photos are decoded by libheif (WebAssembly) in a worker, under the same CSP, and then redrawn like other photos.
 - Pending text is saved before the keys are wiped, and nothing can be encrypted after locking.
 - Tests: unit tests (crypto, vault, journal logic), server integration tests (`fastify.inject`), and browser smoke tests (`npm run smoke`).
 

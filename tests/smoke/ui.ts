@@ -142,7 +142,7 @@ async function walk(url: string, name: string, viewport: { width: number; height
     await field.selectOption("New category…");
     await page.keyboard.type("Oops");
     await page.keyboard.press("Escape");
-    check((await field.inputValue()) === "", "a category name can be cancelled");
+    check((await field.locator("option:checked").textContent()) === "No category", "a category name can be cancelled");
     await field.selectOption("New category…");
     await page.keyboard.type("Self-care");
     await page.keyboard.press("Enter");

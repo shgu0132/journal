@@ -91,6 +91,7 @@ function mediaPath(id: string): string {
 export class FileMediaStore implements MediaStore {
   private readonly fs: VaultFs;
   private readonly vault: UnlockedVault;
+  private folder: Promise<void> | null = null;
 
   constructor(fs: VaultFs, vault: UnlockedVault) {
     this.fs = fs;
@@ -118,7 +119,12 @@ export class FileMediaStore implements MediaStore {
     const path = mediaPath(id);
     assertUnlocked(this.vault);
     const sealed = await seal(this.vault.mediaKey, pad(bytes, PAD_BUCKET), mediaAad(kind, this.vault.header.vaultId, id));
-    await this.fs.mkdirp(MEDIA_DIR); // vaults from before photos don't have it
+    // Vaults from before photos don't have the folder. Checked once per session.
+    this.folder ??= this.fs.mkdirp(MEDIA_DIR);
+    await this.folder.catch((e: unknown) => {
+      this.folder = null;
+      throw e;
+    });
     await this.fs.writeTextAtomic(path, JSON.stringify({ format: "journal-media", v: 1, id, ...sealed }) + "\n");
   }
 

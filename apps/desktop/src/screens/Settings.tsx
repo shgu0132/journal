@@ -5,13 +5,14 @@ import { AuthenticatorSetup } from "./CreateVault.tsx";
 
 export const AUTO_LOCK_CHOICES = [1, 5, 15, 30] as const;
 
-/** Security settings: password and keys, authenticator code, auto-lock. */
+/** Password and keys, authenticator code, auto-lock, and importing. */
 export function Settings({
   session,
   fs,
   autoLockMinutes,
   onAutoLockChange,
   onBack,
+  onImport,
   onChangeKeys,
   canChangeKeys,
 }: {
@@ -20,6 +21,7 @@ export function Settings({
   autoLockMinutes: number;
   onAutoLockChange: (m: number) => void;
   onBack: () => void;
+  onImport: () => void;
   canChangeKeys: boolean;
   onChangeKeys: () => void;
 }) {
@@ -44,7 +46,7 @@ export function Settings({
   return (
     <main className="mx-auto w-full max-w-[42rem] px-6 py-12">
       <div className="flex items-start justify-between gap-4">
-        <ScreenTitle title="Security" lead="How your journal is opened, and when it locks itself." />
+        <ScreenTitle title="Settings" lead="How your journal is opened, when it locks itself, and bringing in entries from elsewhere." />
         <Button onClick={onBack}>Done</Button>
       </div>
 
@@ -100,6 +102,16 @@ export function Settings({
             </button>
           ))}
         </div>
+      </section>
+
+      <section aria-labelledby="sec-import" className="border-t border-hair py-6">
+        <h2 id="sec-import" className="font-serif text-step-1">
+          Import
+        </h2>
+        <p className="mt-1 text-quiet">Bring in the entries, photos and videos of an Apple Journal export. Best done on a computer.</p>
+        <Button className="mt-4" onClick={onImport}>
+          Import from Apple Journal
+        </Button>
       </section>
     </main>
   );
