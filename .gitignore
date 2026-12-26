@@ -36,3 +36,6 @@ apps/desktop/src-tauri/target/
 /vault.json
 /entries/
 /locks/
+
+# macOS Finder
+.DS_Store
