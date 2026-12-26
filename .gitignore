@@ -40,3 +40,6 @@ apps/desktop/src-tauri/target/
 
 # A plain-text export from Apple Journal (private; never commit)
 AppleJournalEntries/
+
+# macOS Finder
+.DS_Store
