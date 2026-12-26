@@ -1,10 +1,12 @@
-//! FIDO2 hmac-secret through the Windows WebAuthn API (webauthn.dll).
+//! FIDO2 hmac-secret. On Windows, through the WebAuthn API (webauthn.dll);
+//! elsewhere, by talking to the key directly (see ctap.rs).
 //!
 //! On Windows, apps can't talk to FIDO keys directly without admin rights,
 //! so we go through the system's security-key dialog. The key needs a FIDO2
 //! PIN; user verification is always required so the derived secret is the
 //! same at enrollment and at every unlock.
 
+#[cfg(windows)]
 use super::YubiKeyError;
 
 /// Relying-party id the credentials are bound to. Never change it: existing
@@ -215,11 +217,4 @@ mod imp {
 pub use imp::{enroll, hmac_secret};
 
 #[cfg(not(windows))]
-pub fn enroll(_hwnd: (), _label: &str) -> Result<Vec<u8>, YubiKeyError> {
-    Err(YubiKeyError::Unsupported("FIDO2 mode is Windows-only for now; use challenge-response.".into()))
-}
-
-#[cfg(not(windows))]
-pub fn hmac_secret(_hwnd: (), _salt: &[u8], _ids: &[Vec<u8>]) -> Result<(Vec<u8>, Vec<u8>), YubiKeyError> {
-    Err(YubiKeyError::Unsupported("FIDO2 mode is Windows-only for now; use challenge-response.".into()))
-}
+pub use super::ctap::{enroll, hmac_secret};

@@ -189,7 +189,16 @@ pub fn challenge_response(challenge: &[u8]) -> Result<Vec<u8>, YubiKeyError> {
     let info = api
         .device_list()
         .find(|d| is_otp_interface(d))
-        .ok_or(YubiKeyError::NotFound)?;
+        .ok_or_else(|| {
+            if api.device_list().any(|d| d.vendor_id() == YUBICO_VID) {
+                YubiKeyError::Unsupported(
+                    "This YubiKey's OTP interface is turned off, which challenge-response needs. Use Security key (FIDO2) instead."
+                        .into(),
+                )
+            } else {
+                YubiKeyError::NotFound
+            }
+        })?;
     let key = Key { dev: info.open_device(&api)? };
     key.challenge_response(challenge)
 }

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Bytes } from "@journal/crypto";
-import type { VaultFs } from "@journal/vault";
+import type { VaultFs, YubiKeyResponder } from "@journal/vault";
 import { KeyError, desktopSlots, type Platform } from "./types.ts";
 
 const bytes = (a: number[]): Bytes => new Uint8Array(a);
@@ -44,7 +44,23 @@ class TauriFs implements VaultFs {
   }
 }
 
-export const tauriPlatform: Platform = {
+function keyResponder(pin?: string): YubiKeyResponder {
+  return {
+    async respond({ challenge, mode, credentialIds }) {
+      if (mode === "otp-hmac-sha1") {
+        return { response: bytes(await call<number[]>("yubikey_otp_respond", { challenge: arr(challenge) })) };
+      }
+      const a = await call<{ response: number[]; credentialId: number[] }>("yubikey_fido2_respond", {
+        challenge: arr(challenge),
+        credentialIds: credentialIds.map(arr),
+        pin,
+      });
+      return { response: bytes(a.response), credentialId: bytes(a.credentialId) };
+    },
+  };
+}
+
+const tauriPlatform: Platform = {
   kind: "tauri",
   supportsOtp: true,
   canReplaceKeys: true,
@@ -63,19 +79,13 @@ export const tauriPlatform: Platform = {
   yubikeyStatus() {
     return call("yubikey_status");
   },
-  async enrollFido2(label) {
-    return bytes(await call<number[]>("yubikey_fido2_enroll", { label }));
+  async enrollFido2(label, pin) {
+    return bytes(await call<number[]>("yubikey_fido2_enroll", { label, pin }));
   },
-  responder: {
-    async respond({ challenge, mode, credentialIds }) {
-      if (mode === "otp-hmac-sha1") {
-        return { response: bytes(await call<number[]>("yubikey_otp_respond", { challenge: arr(challenge) })) };
-      }
-      const a = await call<{ response: number[]; credentialId: number[] }>("yubikey_fido2_respond", {
-        challenge: arr(challenge),
-        credentialIds: credentialIds.map(arr),
-      });
-      return { response: bytes(a.response), credentialId: bytes(a.credentialId) };
-    },
-  },
+  responder: keyResponder(),
 };
+
+export async function loadTauriPlatform(): Promise<Platform> {
+  const { fido2PinInApp } = await call<{ fido2PinInApp: boolean }>("yubikey_status");
+  return fido2PinInApp ? { ...tauriPlatform, withFido2Pin: keyResponder } : tauriPlatform;
+}

@@ -16,7 +16,7 @@ import {
 import type { Platform } from "../platform/index.ts";
 import { Button, Field, Notice, ScreenTitle } from "../ui/controls.tsx";
 import { KeyDisc } from "../ui/KeyDisc.tsx";
-import { KeysEditor, PasswordFields, passwordReady, toEnrollments, type EnrolledKey } from "./shared.tsx";
+import { KeysEditor, MIN_PIN, PasswordFields, PinField, passwordReady, toEnrollments, type EnrolledKey } from "./shared.tsx";
 
 function Frame({ children }: { children: React.ReactNode }) {
   return <main className="mx-auto flex min-h-full w-full max-w-[34rem] flex-col justify-center px-6 py-12">{children}</main>;
@@ -45,7 +45,12 @@ export function Unlock({
 }) {
   const [password, setPassword] = useState("");
   const [waiting, setWaiting] = useState(false);
-  const hasKeyHere = header.slots.some((s) => s.kind === "password+yubikey" && platform.canUseSlot(s));
+  const [pin, setPin] = useState("");
+  const modesHere = header.slots.flatMap((s) => (s.kind === "password+yubikey" && platform.canUseSlot(s) ? [s.mode] : []));
+  const hasKeyHere = modesHere.length > 0;
+  const asksPin = platform.withFido2Pin !== undefined && modesHere.includes("fido2-hmac-secret");
+  // With a challenge-response key as well, the PIN can stay empty.
+  const needsPin = asksPin && !modesHere.includes("otp-hmac-sha1");
   const [error, setError] = useState<string | null>(null);
 
   async function submit(e: FormEvent) {
@@ -55,7 +60,8 @@ export function Unlock({
     // Let the disc paint before the password hashing takes the thread.
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
     try {
-      const session = await unlockWithYubiKey(header, password, platform.responder, platform.canUseSlot);
+      const responder = asksPin && platform.withFido2Pin ? platform.withFido2Pin(pin) : platform.responder;
+      const session = await unlockWithYubiKey(header, password, responder, platform.canUseSlot);
       setPassword("");
       onUnlocked(session);
     } catch (err) {
@@ -66,6 +72,7 @@ export function Unlock({
       } else {
         setError(err instanceof Error ? err.message : "The journal couldn't be opened.");
       }
+      setPin(""); // never resend a wrong PIN
       setWaiting(false);
     }
   }
@@ -96,13 +103,14 @@ export function Unlock({
           onChange={(e) => setPassword(e.target.value)}
           disabled={waiting}
         />
+        {asksPin && <PinField value={pin} onChange={setPin} disabled={waiting} />}
         <KeyDisc
           state={waiting ? "waiting" : error ? "failed" : "idle"}
           label={waiting ? "Touch your YubiKey when it blinks." : "Have your YubiKey plugged in."}
         />
         {error && <Notice tone="alarm">{error}</Notice>}
         <div>
-          <Button type="submit" variant="primary" busy={waiting} disabled={password.length === 0}>
+          <Button type="submit" variant="primary" busy={waiting} disabled={password.length === 0 || (needsPin && pin.length < MIN_PIN)}>
             Unlock
           </Button>
         </div>
