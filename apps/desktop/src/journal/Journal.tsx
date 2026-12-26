@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Entry } from "@journal/shared";
-import type { DeviceLock, EntryStore, LoadResult } from "@journal/vault";
+import { sweepMedia, type DeviceLock, type EntryStore, type LoadResult, type MediaStore, type UnusedSince } from "@journal/vault";
 import { Button, Notice } from "../ui/controls.tsx";
 import { IconCalendar, IconInsights, IconJournal, IconLock, IconPlus, IconSearch, IconShield } from "../ui/icons.tsx";
 import { CalendarView } from "./CalendarView.tsx";
@@ -19,6 +19,16 @@ type Open = { key: number; entry: Entry | null; id: string | null; newDay: strin
 
 /** Same order as the store: entry date, then creation time. Saving never moves an entry. */
 const byDateDesc = (a: Entry, b: Entry) => b.entryDate.localeCompare(a.entryDate) || b.createdAt.localeCompare(a.createdAt);
+
+async function tidyPhotos(media: MediaStore, data: LoadResult, vaultId: string): Promise<void> {
+  const key = `journal.unusedPhotos.${vaultId}`; // random ids and dates only
+  try {
+    const since = JSON.parse(localStorage.getItem(key) ?? "{}") as UnusedSince;
+    localStorage.setItem(key, JSON.stringify(await sweepMedia(media, data, since, new Date())));
+  } catch {
+    // Folder unreachable or notes unreadable: nothing is deleted; try again next time.
+  }
+}
 
 function minutesAgo(iso: string): string {
   const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
@@ -39,11 +49,15 @@ const railItem = "flex min-h-11 w-full items-center justify-center gap-3 rounded
 
 export function Journal({
   store,
+  media,
+  vaultId,
   otherDevices,
   onLock,
   onOpenSettings,
 }: {
   store: EntryStore;
+  media: MediaStore;
+  vaultId: string;
   otherDevices: DeviceLock[];
   onLock: () => void;
   onOpenSettings: () => void;
@@ -75,6 +89,14 @@ export function Journal({
       setLoadError("The journal folder can't be read right now. Check that it's still there and that OneDrive is running.");
     }
   }, [store]);
+
+  // Once per opening, clear photo files nothing has used for a week.
+  const swept = useRef(false);
+  useEffect(() => {
+    if (!data || swept.current) return;
+    swept.current = true;
+    void tidyPhotos(media, data, vaultId);
+  }, [data, media, vaultId]);
 
   // Pick up changes synced from other devices whenever the window comes back.
   useEffect(() => {
@@ -279,6 +301,7 @@ export function Journal({
                 <EntryEditor
                   key={open.key}
                   store={store}
+                  media={media}
                   entry={open.entry}
                   newDay={open.newDay}
                   tagSuggestions={suggestions}

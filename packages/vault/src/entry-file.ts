@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { fromUtf8, open, seal, utf8, type Bytes } from "@journal/crypto";
+import { fromUtf8, open, seal, utf8 } from "@journal/crypto";
 import { EntrySchema, type Entry } from "@journal/shared";
-import type { UnlockedVault } from "./header.ts";
+import { assertUnlocked, type UnlockedVault } from "./header.ts";
+import { pad, unpad } from "./padding.ts";
 
 /* ----------------------------------------------------------------------------
  * entries/<uuid>.jenc: one encrypted file per journal entry.
@@ -29,25 +30,11 @@ export class EntryFileError extends Error {
   }
 }
 
-function pad(data: Uint8Array): Bytes {
-  const total = Math.ceil((data.length + 4) / PAD_BUCKET) * PAD_BUCKET;
-  const out = new Uint8Array(total);
-  new DataView(out.buffer).setUint32(0, data.length);
-  out.set(data, 4);
-  return out;
-}
-
-function unpad(data: Uint8Array): Uint8Array {
-  if (data.length < 4) throw new EntryFileError("Entry is truncated");
-  const len = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0);
-  if (len > data.length - 4) throw new EntryFileError("Entry is truncated");
-  return data.subarray(4, 4 + len);
-}
-
 export async function encryptEntry(vault: UnlockedVault, entry: Entry): Promise<string> {
   const valid = EntrySchema.parse(entry);
+  assertUnlocked(vault);
   if (valid.userId !== vault.header.userId) throw new EntryFileError("Entry belongs to another user");
-  const sealed = await seal(vault.entryKey, pad(utf8(JSON.stringify(valid))), entryAad(vault.header.vaultId, valid.id));
+  const sealed = await seal(vault.entryKey, pad(utf8(JSON.stringify(valid)), PAD_BUCKET), entryAad(vault.header.vaultId, valid.id));
   return JSON.stringify({ format: "journal-entry", v: 1, id: valid.id, ...sealed }) + "\n";
 }
 
@@ -61,6 +48,7 @@ export async function decryptEntry(vault: UnlockedVault, fileText: string, expec
   }
   if (file.id !== expectedId) throw new EntryFileError("Entry file was renamed");
   const plain = unpad(await open(vault.entryKey, file, entryAad(vault.header.vaultId, file.id)));
+  if (!plain) throw new EntryFileError("Entry is truncated");
   const entry = EntrySchema.parse(JSON.parse(fromUtf8(plain)));
   if (entry.id !== expectedId || entry.userId !== vault.header.userId) {
     throw new EntryFileError("Entry does not belong to this vault");

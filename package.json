@@ -15,7 +15,7 @@
     "build": "npm run build -w @journal/desktop",
     "desktop": "npm run tauri -w @journal/desktop -- dev",
     "server": "npm start -w @journal/server",
-    "smoke": "npm run build && node tests/smoke/run.ts"
+    "smoke": "npm run build -w @journal/desktop -- --outDir ../../tests/smoke/dist --emptyOutDir && node tests/smoke/run.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

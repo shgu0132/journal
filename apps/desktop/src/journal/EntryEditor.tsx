@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { Entry, Mood } from "@journal/shared";
-import { EntryConflictError, type EntryStore } from "@journal/vault";
+import { PHOTO_NODE, photosIn, type Entry, type Mood, type PhotoAttrs } from "@journal/shared";
+import { EntryConflictError, type EntryStore, type MediaStore } from "@journal/vault";
+import { onBeforeLock } from "../state/pending-saves.ts";
 import { Button, Notice } from "../ui/controls.tsx";
 import { IconBack, IconBookmark, IconCollapse, IconExpand, IconPlace, IconTrash } from "../ui/icons.tsx";
 import { dayKey, dayKeyToIso } from "./dates.ts";
 import { docToText, wordCount } from "./doc.ts";
 import { MoodPicker } from "./Mood.tsx";
+import { PHOTO_ACCEPT, preparePhoto } from "./photo-file.ts";
 import { promptFor } from "./prompts.ts";
 import { RichTextArea, Toolbar, useJournalEditor, useKeyboardInset } from "./RichText.tsx";
 import { TagInput } from "./TagInput.tsx";
@@ -45,7 +47,7 @@ function merge(base: Entry, d: Draft): Entry {
   return next;
 }
 
-const isBlank = (d: Draft) => !d.title.trim() && !docToText(d.body).trim() && !d.tags.length && !d.mood && !d.place.trim();
+const isBlank = (d: Draft) => !d.title.trim() && !docToText(d.body).trim() && !photosIn(d.body).length && !d.tags.length && !d.mood && !d.place.trim();
 
 type SaveState = { kind: "idle" | "saving" | "saved" } | { kind: "error"; message: string } | { kind: "conflict"; onDisk: Entry | null };
 
@@ -61,6 +63,7 @@ const longDate = (day: string) =>
  */
 export function EntryEditor({
   store,
+  media,
   entry,
   newDay,
   tagSuggestions,
@@ -72,6 +75,7 @@ export function EntryEditor({
   onBack,
 }: {
   store: EntryStore;
+  media: MediaStore;
   entry: Entry | null;
   newDay: string;
   tagSuggestions: string[];
@@ -98,6 +102,10 @@ export function EntryEditor({
   callbacks.current = { onSaved, onParked };
   const promptRef = useRef("");
   promptRef.current = entry ? "Write here…" : promptFor(new Date(), promptSkip);
+  const [adding, setAdding] = useState(0);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const photoWork = useRef<Promise<void>>(Promise.resolve());
   const dateInput = useRef<HTMLInputElement>(null);
   const keyboard = useKeyboardInset();
 
@@ -113,7 +121,42 @@ export function EntryEditor({
     label: "Entry",
     autofocus: !entry,
     onChange: (body) => edit({ body }),
+    onPhotoFiles: (files, at) => addPhotos(files, at),
   });
+
+  /** Resize, encrypt and store the pictures, then place them in the text. */
+  function addPhotos(files: File[], at?: number) {
+    if (!files.length) return;
+    setPhotoError(null);
+    setAdding((n) => n + files.length);
+    photoWork.current = photoWork.current.then(async () => {
+      const nodes: { type: string; attrs: PhotoAttrs }[] = [];
+      for (const file of files) {
+        try {
+          const p = await preparePhoto(file);
+          const thumb = await media.put(p.thumb);
+          nodes.push({ type: PHOTO_NODE, attrs: { media: await media.put(p.full), thumb, width: p.width, height: p.height, caption: "" } });
+        } catch (e) {
+          setPhotoError(e instanceof Error ? e.message : "A photo couldn't be added.");
+        }
+        setAdding((n) => n - 1);
+      }
+      if (!nodes.length) return;
+      const ed = editorRef.current;
+      if (mounted.current && ed && !ed.isDestroyed) {
+        const pos = Math.min(at ?? ed.state.selection.to, ed.state.doc.content.size);
+        ed.chain().insertContentAt(pos, nodes).run();
+      } else {
+        // The entry was closed meanwhile: add them at the end and save.
+        const body = draftRef.current.body as { content?: unknown[] } | null;
+        edit({ body: { type: "doc", content: [...(body?.content ?? []), ...nodes] } });
+        await save();
+      }
+    });
+  }
+
+  const editorRef = useRef(editor);
+  editorRef.current = editor;
 
   // The placeholder is drawn by the editor; nudge it when the prompt changes.
   useEffect(() => {
@@ -192,6 +235,17 @@ export function EntryEditor({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Locking wipes the keys, so photos on their way in and pending text go first.
+  useEffect(
+    () =>
+      onBeforeLock(async () => {
+        await photoWork.current;
+        await save();
+        if (blocked.current) await park(); // an unanswered conflict: keep the text as a copy
+      }),
+    [],
+  ); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function keepMine(onDisk: Entry | null) {
     // Save over the other version (or re-create the entry if it was deleted).
     base.current = onDisk ? { ...base.current!, version: onDisk.version } : null;
@@ -234,8 +288,9 @@ export function EntryEditor({
   }
 
   const words = wordCount(`${draft.title} ${docToText(draft.body)}`);
-  const status = state.kind === "saving" ? "Saving…" : state.kind === "saved" ? "Saved" : !base.current ? "New entry" : "";
-  const emptyBody = !docToText(draft.body).trim();
+  const status = adding > 0 ? (adding === 1 ? "Adding photo…" : `Adding ${adding} photos…`) : state.kind === "saving" ? "Saving…" : state.kind === "saved" ? "Saved" : !base.current ? "New entry" : "";
+  const emptyBody = !docToText(draft.body).trim() && !photosIn(draft.body).length;
+  const pickPhotos = () => photoInput.current?.click();
 
   return (
     <article className="flex min-h-full flex-col" aria-label={`Editing ${draft.title || "untitled entry"}`}>
@@ -278,7 +333,7 @@ export function EntryEditor({
             </>
           )}
         </div>
-        {editor && <Toolbar editor={editor} className="hidden border-t border-hair px-4 py-1 md:flex md:px-6" />}
+        {editor && <Toolbar editor={editor} onAddPhotos={pickPhotos} className="hidden border-t border-hair px-4 py-1 md:flex md:px-6" />}
       </div>
 
       <div className="mx-auto flex w-full max-w-[40rem] flex-1 flex-col px-5 pt-8 pb-32 md:px-10 md:pb-16">
@@ -302,6 +357,30 @@ export function EntryEditor({
             <Notice tone="alarm">{state.message} Your text is still here; it will retry when you keep typing.</Notice>
           </div>
         )}
+
+        {photoError && (
+          <div className="mb-6">
+            <Notice tone="alarm">
+              {photoError}{" "}
+              <Button variant="link" onClick={() => setPhotoError(null)}>
+                Dismiss
+              </Button>
+            </Notice>
+          </div>
+        )}
+        {/* Outside the toolbar, which goes away on phones while the picker is open. */}
+        <input
+          ref={photoInput}
+          type="file"
+          accept={PHOTO_ACCEPT}
+          multiple
+          hidden
+          aria-label="Choose photos"
+          onChange={(e) => {
+            addPhotos([...(e.target.files ?? [])]);
+            e.target.value = "";
+          }}
+        />
 
         <div className="relative w-fit">
           <button
@@ -382,7 +461,7 @@ export function EntryEditor({
       {/* Phones: formatting sits just above the keyboard while writing. */}
       {editor && bodyFocused && (
         <div className="fixed inset-x-0 z-20 border-t border-hair bg-sheet px-2 md:hidden" style={{ bottom: keyboard }}>
-          <Toolbar editor={editor} className="py-0.5" />
+          <Toolbar editor={editor} onAddPhotos={pickPhotos} className="py-0.5" />
         </div>
       )}
     </article>

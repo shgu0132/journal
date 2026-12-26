@@ -27,6 +27,13 @@ export const IconCalendar = (p: P) => (
     <path d="M3.5 10h17M8 3v4M16 3v4" />
   </svg>
 );
+export const IconPhoto = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+    <circle cx="8.75" cy="9.5" r="1.5" />
+    <path d="m4 17 4.5-4 3 2.5 4-4.5 4.5 5" />
+  </svg>
+);
 export const IconSearch = (p: P) => (
   <svg {...base(p)}>
     <circle cx="10.5" cy="10.5" r="6" />

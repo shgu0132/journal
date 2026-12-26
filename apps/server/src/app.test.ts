@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
+import { MAX_MEDIA_BYTES } from "@journal/vault";
 import { buildApp, hostName } from "./app.ts";
 
 let root: string;
@@ -181,5 +182,25 @@ describe("host names", () => {
     for (const p of ["entries/.", "entries/.hidden", "entries/..", "entries/a/b"]) {
       expect((await app.inject({ url: `/api/vault/file?path=${encodeURIComponent(p)}`, headers: H })).statusCode, p).toBe(400);
     }
+  });
+});
+
+describe("photos", () => {
+  const photo = "media/0b0e7a52-7a3c-4c1f-9a37-0d8c5a1f2b3c.jmed";
+  it("stores photo files, up to the largest the app writes", async () => {
+    await start();
+    expect((await app.inject({ method: "PUT", url: "/api/vault/dir?dir=media", headers: H })).statusCode).toBe(204);
+    const payload = "x".repeat(Math.ceil((MAX_MEDIA_BYTES + 16_384) * (4 / 3)) + 300);
+    const put = await app.inject({ method: "PUT", url: `/api/vault/file?path=${photo}`, headers: { ...H, "content-type": "text/plain" }, payload });
+    expect(put.statusCode).toBe(204);
+    expect((await app.inject({ url: "/api/vault/list?dir=media", headers: H })).json()).toEqual({ names: [photo.slice(6)] });
+  });
+
+  it("accepts no other names there, and lets pages show decrypted pictures", async () => {
+    await start();
+    for (const bad of ["media/x.jmed", "media/..jmed", `${photo}.exe`, photo.replace("media", "Media"), "media/../vault.json"]) {
+      expect((await app.inject({ url: `/api/vault/file?path=${encodeURIComponent(bad)}`, headers: H })).statusCode).toBe(400);
+    }
+    expect((await app.inject({ url: "/" })).headers["content-security-policy"]).toContain("img-src 'self' data: blob:;");
   });
 });

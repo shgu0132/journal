@@ -1,8 +1,9 @@
 import { useState } from "react";
-import type { Entry } from "@journal/shared";
+import { photosIn, type Entry } from "@journal/shared";
 import type { Conflict, EntryStore } from "@journal/vault";
 import { Button, Notice, ScreenTitle } from "../ui/controls.tsx";
 import { docToText } from "./doc.ts";
+import { PhotoThumb } from "./photos.tsx";
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -48,6 +49,13 @@ export function ConflictReview({
             <p className="text-step--1 text-quiet">Last edited {when(v.updatedAt)}</p>
             <h2 className="mt-2 font-serif text-step-2 leading-tight">{v.title || "Untitled"}</h2>
             <p className="mt-3 max-h-80 flex-1 overflow-auto whitespace-pre-wrap font-serif leading-relaxed">{docToText(v.body)}</p>
+            {photosIn(v.body).length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {photosIn(v.body).map((p, j) => (
+                  <PhotoThumb key={j} id={p.thumb} alt={p.caption || "Photo"} className="size-20" />
+                ))}
+              </div>
+            )}
             <Button variant="primary" className="mt-5 self-start" onClick={() => keep(v)}>
               Keep this version
             </Button>

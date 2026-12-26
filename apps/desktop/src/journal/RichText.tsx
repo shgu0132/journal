@@ -11,12 +11,15 @@ import {
   IconItalic,
   IconLink,
   IconNumbers,
+  IconPhoto,
   IconQuote,
   IconRedo,
   IconStrike,
   IconUnderline,
   IconUndo,
 } from "../ui/icons.tsx";
+import { PhotoNode } from "./PhotoBlock.tsx";
+import { photoFilesOf } from "./photo-file.ts";
 
 const SAFE_LINK = /^(https?:\/\/|mailto:)/i;
 
@@ -27,15 +30,20 @@ export function useJournalEditor({
   label,
   autofocus,
   onChange,
+  onPhotoFiles,
 }: {
   content: unknown;
   placeholder: () => string;
   label: string;
   autofocus: boolean;
   onChange: (doc: unknown) => void;
+  /** Pictures pasted or dropped in; `at` is where they were dropped. */
+  onPhotoFiles: (files: File[], at?: number) => void;
 }): Editor | null {
   const changed = useRef(onChange);
   changed.current = onChange;
+  const photos = useRef(onPhotoFiles);
+  photos.current = onPhotoFiles;
   return useEditor({
     extensions: [
       StarterKit.configure({
@@ -54,6 +62,7 @@ export function useJournalEditor({
       }),
       TaskList,
       TaskItem.configure({ nested: true }),
+      PhotoNode,
       Placeholder.configure({ placeholder: () => placeholder() }),
     ],
     content: isDoc(content) ? (content as Record<string, unknown>) : "",
@@ -62,6 +71,19 @@ export function useJournalEditor({
     shouldRerenderOnTransaction: false,
     editorProps: {
       attributes: { class: "prose-journal", "aria-label": label, role: "textbox", "aria-multiline": "true" },
+      handlePaste: (_view, e) => {
+        const files = photoFilesOf(e.clipboardData);
+        if (files.length) photos.current(files);
+        return files.length > 0;
+      },
+      handleDrop: (view, e, _slice, moved) => {
+        if (moved || view.dragging) return false;
+        const files = photoFilesOf(e.dataTransfer);
+        if (!files.length) return false;
+        e.preventDefault();
+        photos.current(files, view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos);
+        return true;
+      },
     },
     onUpdate: ({ editor }) => changed.current(editor.getJSON()),
   });
@@ -99,7 +121,7 @@ function ToolButton({ label, on, disabled, onClick, children }: { label: string;
 
 const Sep = () => <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-hair" />;
 
-export function Toolbar({ editor, className = "" }: { editor: Editor; className?: string }) {
+export function Toolbar({ editor, onAddPhotos, className = "" }: { editor: Editor; onAddPhotos: () => void; className?: string }) {
   const s = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
@@ -173,6 +195,10 @@ export function Toolbar({ editor, className = "" }: { editor: Editor; className?
 
   return (
     <div className={`flex items-center gap-0.5 overflow-x-auto ${className}`} role="toolbar" aria-label="Formatting">
+      <ToolButton label="Add photos" onClick={onAddPhotos}>
+        <IconPhoto />
+      </ToolButton>
+      <Sep />
       <ToolButton label="Heading" on={s.heading} onClick={() => c().toggleHeading({ level: 2 }).run()}>
         <IconHeading />
       </ToolButton>

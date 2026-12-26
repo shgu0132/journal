@@ -15,3 +15,9 @@ Editing Features: Allow full-fledged editing features as available an Apple Jour
 Data Storage: Migrate to Oracle Database (19c) or any other database.
 Editing Features: Allow insertion of images and videos.
 App: Application should work seamlessly across all kinds of devices including Windows, Mac, Linux, iPhone App, and Android App.
+Import and Export of entries
+Import of entries from Apple Journal
+
+## Bugs in current version
+
+Adding Caption to image doessn't work.

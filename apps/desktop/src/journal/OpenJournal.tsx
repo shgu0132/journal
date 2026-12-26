@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   DeviceLocks,
   FileEntryStore,
+  FileMediaStore,
   LOCK_HEARTBEAT_MS,
   newDeviceId,
   type DeviceLock,
@@ -11,6 +12,7 @@ import {
 import type { Platform } from "../platform/index.ts";
 import { Settings } from "../screens/Settings.tsx";
 import { Journal } from "./Journal.tsx";
+import { PhotoCache, PhotoProvider } from "./photos.tsx";
 
 const DEVICE_ID = "journal.deviceId";
 
@@ -48,6 +50,8 @@ export function OpenJournal({
   onChangeKeys: () => void;
 }) {
   const store = useMemo(() => new FileEntryStore(fs, session), [fs, session]);
+  const photos = useMemo(() => new PhotoCache(new FileMediaStore(fs, session)), [fs, session]);
+  useEffect(() => () => photos.clear(), [photos]);
   const locks = useMemo(() => new DeviceLocks(fs, session, deviceId(), deviceLabel(platform)), [fs, session, platform]);
   const [others, setOthers] = useState<DeviceLock[]>([]);
   const [view, setView] = useState<"journal" | "settings">("journal");
@@ -89,5 +93,9 @@ export function OpenJournal({
       />
     );
   }
-  return <Journal store={store} otherDevices={others} onLock={onLock} onOpenSettings={() => setView("settings")} />;
+  return (
+    <PhotoProvider cache={photos}>
+      <Journal store={store} media={photos.store} vaultId={session.header.vaultId} otherDevices={others} onLock={onLock} onOpenSettings={() => setView("settings")} />
+    </PhotoProvider>
+  );
 }

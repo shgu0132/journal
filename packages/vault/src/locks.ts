@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { fromUtf8, hkdf, open, seal, utf8 } from "@journal/crypto";
 import type { VaultFs } from "./fs.ts";
-import type { UnlockedVault } from "./header.ts";
+import { assertUnlocked, type UnlockedVault } from "./header.ts";
 
 /* ----------------------------------------------------------------------------
  * locks/<deviceId>.lock: "this journal is open on device X". One file per
@@ -35,6 +35,7 @@ const lockPath = (deviceId: string) => `${LOCKS_DIR}/${deviceId}${LOCK_EXT}`;
 const lockAad = (vaultId: string, deviceId: string) => `journal/v1/lock|${vaultId}|${deviceId}`;
 
 async function lockKey(vault: UnlockedVault) {
+  assertUnlocked(vault);
   return hkdf(vault.entryKey, new Uint8Array(0), "journal/v1/lock-key");
 }
 

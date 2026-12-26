@@ -2,11 +2,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { MIN_ARGON2 } from "@journal/crypto";
-import { FileEntryStore, createVault, initVaultFolder, readVaultHeader, unlockWithYubiKey, type SlotFilter } from "@journal/vault";
+import { photosIn } from "@journal/shared";
+import { FileEntryStore, FileMediaStore, createVault, initVaultFolder, readVaultHeader, unlockWithYubiKey, type SlotFilter } from "@journal/vault";
 import { NodeFs } from "@journal/vault/node";
 import { FakeYubiKey } from "@journal/vault/testing";
 import { buildApp } from "../../apps/server/src/app.ts";
-import { PASSWORD, check, launch, watchErrors } from "./support.ts";
+import { PASSWORD, SECRET_PLACE, check, launch, samplePhoto, watchErrors } from "./support.ts";
 
 /*
  * The browser path, end to end: a vault made by "the desktop app" (a
@@ -27,7 +28,7 @@ export async function webSmoke(): Promise<void> {
     entryDate: new Date().toISOString(),
   });
 
-  const app = await buildApp({ vaultDir: dir, webDir: resolve(import.meta.dirname, "../../apps/desktop/dist"), allowedUsers: [] });
+  const app = await buildApp({ vaultDir: dir, webDir: resolve(import.meta.dirname, "dist"), allowedUsers: [] });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const port = (app.server.address() as { port: number }).port;
   const browser = await launch();
@@ -66,10 +67,46 @@ export async function webSmoke(): Promise<void> {
     await page.getByText("Saved").waitFor();
     check(true, "a new entry saves through the server");
 
+    const sample = await samplePhoto(page);
+    check(sample.buffer.includes(SECRET_PLACE), "the sample photo carries a location");
+    await page.getByLabel("Choose photos").setInputFiles(sample);
+    await page.locator(".photo img").waitFor({ timeout: 30_000 });
+    check(true, "a photo is added, encrypted, stored and shown again");
+    await page.locator(".photo img").click();
+    await page.getByLabel("Photo caption").fill("Harbour at dusk");
+    await page.getByRole("button", { name: "View photo full size" }).click();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.locator("dialog").waitFor({ state: "detached" });
+    check(true, "the photo opens full size and closes");
+    // A copied picture, pasted.
+    await page.getByLabel("Entry", { exact: true }).locator("p").last().click();
+    await page.evaluate(async () => {
+      const c = document.createElement("canvas");
+      c.width = c.height = 200;
+      const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), "image/png")); // fully transparent
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], "sticker.png", { type: "image/png" }));
+      document.querySelector(".prose-journal")!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await page.waitForFunction(() => document.querySelectorAll(".photo img").length === 2);
+    check(true, "a pasted picture is added too");
+    await page.getByLabel("Choose photos").setInputFiles({ name: "fake.jpg", mimeType: "image/jpeg", buffer: Buffer.from("not a picture") });
+    await page.getByText("can't be opened here").waitFor();
+    check(true, "a file that isn't a picture is refused with a reason");
+
+    // Locking straight after typing must not lose the last words.
+    await page.getByRole("button", { name: "New entry" }).first().click();
+    await page.getByLabel("Title", { exact: true }).fill("Typed just before locking");
+
     await page.getByRole("button", { name: "Lock" }).first().click();
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Unlock" }).click();
     await page.getByText("Written in the browser").first().waitFor({ timeout: 30_000 });
+    await page.getByText("Typed just before locking").first().waitFor();
+    check(true, "an entry typed right before locking is saved");
+    await page.getByRole("button", { name: /Written in the browser/ }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".photo img").length === 2);
+    check((await page.getByLabel("Photo caption").first().inputValue()) === "Harbour at dusk", "photos and captions are back after unlocking");
     check(true, "the browser unlocks again with password and key");
     check(workers.some((w) => w.includes("argon2.worker")), "the password is stretched in a worker, under the server's CSP");
     check(errors.length === 0, `no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
@@ -77,7 +114,15 @@ export async function webSmoke(): Promise<void> {
     // The desktop key still opens the vault and sees the browser's entry.
     const header = await readVaultHeader(fs);
     const again = await unlockWithYubiKey(header, PASSWORD, desktopKey, desktopSlots);
-    const titles = (await new FileEntryStore(fs, again).load()).entries.map((e) => e.title);
+    const all = (await new FileEntryStore(fs, again).load()).entries;
+    const titles = all.map((e) => e.title);
+    const [photo, sticker] = photosIn(all.find((e) => e.title === "Written in the browser")!.body);
+    const media = new FileMediaStore(fs, again);
+    const full = await media.get(photo!.media);
+    const thumb = await media.get(photo!.thumb);
+    check(photo!.width === 2048 && photo!.height === 1365, "photos are scaled down to 2048 pixels");
+    check(!Buffer.from(full.bytes).includes(SECRET_PLACE) && !Buffer.from(thumb.bytes).includes(SECRET_PLACE), "the location is stripped from the stored photo");
+    check((await media.get(sticker!.media)).type === "image/webp", "transparent pictures stay transparent");
     check(titles.includes("Written in the browser") && titles.includes("Written on the desktop"), "the desktop key still works and reads both entries");
     check(header.slots.some((s) => s.kind === "password+yubikey" && s.rpId === "localhost"), "the browser's key is bound to its host name");
   } finally {

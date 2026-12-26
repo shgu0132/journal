@@ -1,4 +1,4 @@
-import type { Entry } from "@journal/shared";
+import { photosIn, type Entry } from "@journal/shared";
 import { EntryFileError, decryptEntry, encryptEntry } from "./entry-file.ts";
 import { classifyEntryFileName, entryFileName } from "./filenames.ts";
 import { ENTRIES_DIR, ENTRY_EXT, type VaultFs } from "./fs.ts";
@@ -85,6 +85,7 @@ export class FileEntryStore implements EntryStore {
   }
 
   private async write(entry: Entry): Promise<void> {
+    entry.schema = photosIn(entry.body).length > 0 ? 2 : 1;
     await this.fs.writeTextAtomic(path(entryFileName(entry.id)), await encryptEntry(this.vault, entry));
   }
 
@@ -165,7 +166,7 @@ export class FileEntryStore implements EntryStore {
   async keepAsCopy(entry: Entry): Promise<void> {
     entryFileName(entry.id); // validates the id
     const stamp = this.now().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "z").toLowerCase();
-    const copy: Entry = { ...entry, updatedAt: this.now().toISOString() };
+    const copy: Entry = { ...entry, schema: photosIn(entry.body).length > 0 ? 2 : 1, updatedAt: this.now().toISOString() };
     await this.fs.writeTextAtomic(path(`${entry.id}-unsaved-${stamp}${ENTRY_EXT}`), await encryptEntry(this.vault, copy));
   }
 
