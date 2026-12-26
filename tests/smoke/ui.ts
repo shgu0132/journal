@@ -82,12 +82,25 @@ async function walk(url: string, name: string, viewport: { width: number; height
     await page.getByRole("button", { name: "Add photos" }).filter({ visible: true }).click();
     await (await picker).setFiles(await samplePhoto(page));
     await page.locator(".photo img").click();
-    await page.getByLabel("Photo caption").fill("Harbour at dusk");
+    // Typed key by key with the photo selected: it must become the caption, not replace the photo.
+    await page.keyboard.type("Harbour at dusk", { delay: 20 });
+    check((await page.getByLabel("Photo caption").inputValue()) === "Harbour at dusk" && (await page.locator(".photo img").count()) === 1, "typing on a photo writes its caption");
     await page.waitForTimeout(1500); // autosave
     await page.getByText("Saved").waitFor();
     const box = (await page.locator(".photo-frame").boundingBox())!;
     check(box.x >= 0 && box.x + box.width <= viewport.width && Math.abs(box.width / box.height - 1.5) < 0.02, "a photo fits the page and keeps its shape");
     await shot("photo");
+    // A tall one, with its caption box on the same screen.
+    await page.getByLabel("Choose photos").setInputFiles(await samplePhoto(page, 1500, 2000));
+    await page.waitForFunction(() => document.querySelectorAll(".photo img").length === 2);
+    const tall = (await page.locator(".photo").last().boundingBox())!;
+    check(tall.height < viewport.height * 0.75, "a tall photo and its caption fit on one screen");
+    await page.getByLabel("Photo caption").last().click();
+    await page.keyboard.type("Pier", { delay: 20 });
+    check((await page.getByLabel("Photo caption").last().inputValue()) === "Pier" && (await page.getByLabel("Photo caption").first().inputValue()) === "Harbour at dusk", "each photo keeps its own caption");
+    await shot("photo-tall");
+    await page.waitForTimeout(1500); // autosave
+    await page.getByText("Saved").waitFor();
     if (viewport.width < 768) await page.getByRole("button", { name: "Entries" }).click();
     await page.getByRole("button", { name: /Slow Sunday/ }).locator("img").waitFor();
     check(true, "the list shows a preview of the photo");

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Node, NodeViewWrapper, ReactNodeViewRenderer, mergeAttributes, type NodeViewProps } from "@tiptap/react";
+import { NodeSelection, Plugin } from "@tiptap/pm/state";
 import { PHOTO_NODE, isMediaId, type PhotoAttrs } from "@journal/shared";
 import { IconExpand, IconTrash } from "../ui/icons.tsx";
 import { Button } from "../ui/controls.tsx";
@@ -46,6 +47,28 @@ export const PhotoNode = Node.create({
   addNodeView() {
     return ReactNodeViewRenderer(PhotoView);
   },
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        props: {
+          // Typing with a photo selected would replace the photo. It's meant as the caption.
+          handleTextInput: (view, _from, _to, text) => {
+            const sel = view.state.selection;
+            if (!(sel instanceof NodeSelection) || sel.node.type.name !== PHOTO_NODE) return false;
+            const dom = view.nodeDOM(sel.from);
+            const input = dom instanceof HTMLElement ? dom.querySelector<HTMLInputElement>("input[data-caption]") : null;
+            if (input) {
+              input.focus();
+              const end = input.value.length;
+              input.setRangeText(text.slice(0, MAX_CAPTION - end), end, end, "end");
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+            return true;
+          },
+        },
+      }),
+    ];
+  },
 });
 
 function PhotoView({ node, selected, updateAttributes, deleteNode }: NodeViewProps) {
@@ -62,7 +85,16 @@ function PhotoView({ node, selected, updateAttributes, deleteNode }: NodeViewPro
   const tool = "grid size-11 place-items-center rounded-lg bg-ink/75 text-mist hover:bg-ink md:size-9";
   return (
     <NodeViewWrapper as="figure" className="photo" data-active={active || undefined}>
-      <div className="photo-frame" data-drag-handle style={a.width && a.height ? { aspectRatio: `${a.width} / ${a.height}`, width: a.width } : undefined}>
+      <div
+        className="photo-frame"
+        data-drag-handle
+        style={
+          a.width && a.height
+            ? // Never so tall that the caption falls off the screen.
+              { aspectRatio: `${a.width} / ${a.height}`, width: `min(${a.width}px, calc(65dvh * ${a.width / a.height}))` }
+            : undefined
+        }
+      >
         {url ? (
           <img src={url} alt={a.caption || "Photo"} draggable={false} onDoubleClick={() => setViewing(true)} />
         ) : problem ? (
@@ -84,22 +116,21 @@ function PhotoView({ node, selected, updateAttributes, deleteNode }: NodeViewPro
           </button>
         </div>
       </div>
-      {(active || a.caption) && (
-        <input
-          aria-label="Photo caption"
-          placeholder="Add a caption"
-          value={caption}
-          maxLength={MAX_CAPTION}
-          onFocus={() => setCaptioning(true)}
-          onBlur={() => setCaptioning(false)}
-          onChange={(e) => {
-            setCaption(e.target.value);
-            updateAttributes({ caption: e.target.value });
-          }}
-          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          className="mt-2 block w-full bg-transparent font-sans text-step--1 text-quiet placeholder:text-quiet/70 focus:text-ink focus:outline-none"
-        />
-      )}
+      <input
+        data-caption
+        aria-label="Photo caption"
+        placeholder="Add a caption"
+        value={caption}
+        maxLength={MAX_CAPTION}
+        onFocus={() => setCaptioning(true)}
+        onBlur={() => setCaptioning(false)}
+        onChange={(e) => {
+          setCaption(e.target.value);
+          updateAttributes({ caption: e.target.value });
+        }}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        className="mt-2 block w-full bg-transparent font-sans text-step--1 text-quiet placeholder:text-quiet/70 focus:text-ink focus:outline-none"
+      />
       {viewing && url && <PhotoViewer url={url} alt={a.caption || "Photo"} onClose={() => setViewing(false)} />}
     </NodeViewWrapper>
   );
