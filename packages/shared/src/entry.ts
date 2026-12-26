@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { photosIn } from "./photos.ts";
 
 /** Moods offered in the UI, from unpleasant to pleasant (like Apple's State of Mind scale). */
 export const MOODS = [
@@ -28,11 +29,12 @@ export const LocationSchema = z.object({
  */
 export const EntrySchema = z.object({
   /**
-   * 1: text only. 2: the body holds photos. Versions of the app from before
-   * photos refuse 2 and leave the file alone, where they would otherwise drop
-   * the photos they don't know about on the next save.
+   * What the entry needs from the app: 1 is text only, 2 has photos, 3 has a
+   * category (and maybe photos). Versions of the app that don't know a number
+   * refuse the file and leave it alone, where they would otherwise drop the
+   * part they don't know about on the next save.
    */
-  schema: z.union([z.literal(1), z.literal(2)]),
+  schema: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   id: z.uuid(),
   /** Single-user in v1, but carried everywhere so multi-user can come later. */
   userId: z.uuid(),
@@ -46,8 +48,16 @@ export const EntrySchema = z.object({
   version: z.number().int().nonnegative(),
   bookmarked: z.boolean(),
   tags: z.array(z.string().min(1).max(64)).max(64),
+  /** The one category the entry is filed under. */
+  category: z.string().min(1).max(64).optional(),
   mood: MoodSchema.optional(),
   location: LocationSchema.optional(),
 });
 
 export type Entry = z.infer<typeof EntrySchema>;
+export const NEWEST_SCHEMA = 3;
+
+/** The lowest schema that covers what's in the entry, so older apps can still read the rest. */
+export function schemaFor(e: Pick<Entry, "body" | "category">): Entry["schema"] {
+  return e.category ? 3 : photosIn(e.body).length > 0 ? 2 : 1;
+}

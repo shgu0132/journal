@@ -29,6 +29,8 @@ export interface Platform {
   canUseSlot: SlotFilter;
   /** Answers vault challenges with whichever key is plugged in. */
   responder: YubiKeyResponder;
+  /** Browsers only: whether the server has a newer version of the app, and moving to it (reloads the page). */
+  updates?: { ready(): Promise<boolean>; load(): Promise<void> };
 }
 
 /** Errors from the YubiKey bridge. */

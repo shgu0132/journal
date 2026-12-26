@@ -4,7 +4,7 @@ import { docToText } from "./doc.ts";
 /*
  * Search runs in memory over the decrypted entries; nothing is indexed on
  * disk. Matching ignores case and accents ("cafe" finds "Café"). Every word
- * must match somewhere in the title, text or tags; "#word" matches a tag only.
+ * must match somewhere in the title, text, tags, category or place; "#word" matches a tag only.
  */
 
 export type Range = [start: number, end: number];
@@ -102,7 +102,8 @@ export function searchEntries(entries: Entry[], query: string | ParsedQuery, sni
     const foldedBody = fold(body);
     const tagText = tags.join(" ");
     const location = fold(entry.location?.label ?? "");
-    if (!q.words.every((w) => title.includes(w) || foldedBody.includes(w) || tagText.includes(w) || location.includes(w))) continue;
+    const category = fold(entry.category ?? "");
+    if (!q.words.every((w) => title.includes(w) || foldedBody.includes(w) || tagText.includes(w) || location.includes(w) || category.includes(w))) continue;
     const titleRanges = rangesOf(entry.title, q.words);
     hits.push({ entry, titleRanges, snippet: snippetOf(body, rangesOf(body, q.words), snippetSize), titleHit: titleRanges.length > 0 });
   }

@@ -4,6 +4,8 @@ import { sweepMedia, type DeviceLock, type EntryStore, type LoadResult, type Med
 import { Button, Notice } from "../ui/controls.tsx";
 import { IconCalendar, IconInsights, IconJournal, IconLock, IconPlus, IconSearch, IconShield } from "../ui/icons.tsx";
 import { CalendarView } from "./CalendarView.tsx";
+import { ALL, categoryCounts, currentFilter, inCategory, type CategoryFilter } from "./categories.ts";
+import { CategoryList, CategorySelect } from "./CategoryPicker.tsx";
 import { ConflictReview } from "./ConflictReview.tsx";
 import { dayKeyOf } from "./dates.ts";
 import { EntryEditor } from "./EntryEditor.tsx";
@@ -15,7 +17,7 @@ import { Timeline, type TimelineFilter } from "./Timeline.tsx";
 type View = "journal" | "calendar" | "search" | "insights";
 
 /** The open editor. `key` changes only when the user opens something, never on save. */
-type Open = { key: number; entry: Entry | null; id: string | null; newDay: string } | null;
+type Open = { key: number; entry: Entry | null; id: string | null; newDay: string; newCategory: string } | null;
 
 /** Same order as the store: entry date, then creation time. Saving never moves an entry. */
 const byDateDesc = (a: Entry, b: Entry) => b.entryDate.localeCompare(a.entryDate) || b.createdAt.localeCompare(a.createdAt);
@@ -52,6 +54,7 @@ export function Journal({
   media,
   vaultId,
   otherDevices,
+  updateReady,
   onLock,
   onOpenSettings,
 }: {
@@ -59,6 +62,8 @@ export function Journal({
   media: MediaStore;
   vaultId: string;
   otherDevices: DeviceLock[];
+  /** The server has a newer version of the app; it loads once the journal locks. */
+  updateReady: boolean;
   onLock: () => void;
   onOpenSettings: () => void;
 }) {
@@ -68,14 +73,21 @@ export function Journal({
   const [reviewing, setReviewing] = useState(false);
   const [view, setView] = useState<View>("journal");
   const [filter, setFilter] = useState<TimelineFilter>("all");
+  const [chosen, setCategory] = useState<CategoryFilter>(ALL);
   const today = dayKeyOf(new Date());
   const [calDay, setCalDay] = useState(today);
   const [calMonth, setCalMonth] = useState(today.slice(0, 8) + "01");
   const [query, setQuery] = useState("");
   const [focusMode, setFocusMode] = useState(false);
 
+  const entries = data?.entries ?? [];
+  const categories = useMemo(() => categoryCounts(entries), [entries]);
+  const category = currentFilter(chosen, entries);
+  // Writing while a category is showing files the new entry there.
+  const newCategory = view === "journal" && category.kind === "one" ? category.name : "";
+
   const openEditor = (entry: Entry | null, newDay = dayKeyOf(new Date())) =>
-    setOpen((o) => ({ key: (o?.key ?? 0) + 1, entry, id: entry?.id ?? null, newDay }));
+    setOpen((o) => ({ key: (o?.key ?? 0) + 1, entry, id: entry?.id ?? null, newDay, newCategory }));
   const closeEditor = () => {
     setOpen(null);
     setFocusMode(false);
@@ -125,7 +137,7 @@ export function Journal({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [focusMode]);
+  }, [focusMode, newCategory]);
 
   // A save updates the list; it only marks the entry as open if it came from
   // the editor that's still showing (a new entry just got its id).
@@ -143,7 +155,6 @@ export function Journal({
     setFocusMode(false);
   };
 
-  const entries = data?.entries ?? [];
   const suggestions = useMemo(() => tagCounts(entries).map((t) => t.tag), [entries]);
 
   if (reviewing && data && data.conflicts.length > 0) {
@@ -156,12 +167,31 @@ export function Journal({
     setView(v);
     if (v === "insights") closeEditor();
   };
+  const showCategory = (f: CategoryFilter) => {
+    setCategory(f);
+    setView("journal");
+  };
   const openId = open?.id ?? null;
   const openEntry = (e: Entry) => openId !== e.id && openEditor(e);
 
-  const notices = (otherDevices.length > 0 || (data && (data.conflicts.length > 0 || data.unreadable.length > 0)) || loadError) && (
+  const damaged = data?.unreadable.filter((u) => !u.newer) ?? [];
+  const newer = (data?.unreadable.length ?? 0) - damaged.length;
+  const notices = (updateReady || otherDevices.length > 0 || (data && (data.conflicts.length > 0 || data.unreadable.length > 0)) || loadError) && (
     <div className="flex flex-col gap-2 border-b border-hair px-5 py-3">
       {loadError && <Notice tone="alarm">{loadError}</Notice>}
+      {updateReady && (
+        <Notice>
+          A new version of Journal is ready. It loads when the journal locks.{" "}
+          <Button variant="link" onClick={onLock}>
+            Lock and update
+          </Button>
+        </Notice>
+      )}
+      {newer > 0 && (
+        <Notice>
+          {newer === 1 ? "One entry was" : `${newer} entries were`} written with a newer version of Journal. Update this one to read {newer === 1 ? "it" : "them"}; nothing is lost.
+        </Notice>
+      )}
       {otherDevices.map((d) => (
         <Notice key={d.deviceId}>
           Also open on {d.label} (active {minutesAgo(d.heartbeatAt)}). If you edit the same entry in both places, you'll be asked which version to keep.
@@ -175,10 +205,10 @@ export function Journal({
           </Button>
         </Notice>
       )}
-      {data && data.unreadable.length > 0 && (
+      {damaged.length > 0 && (
         <Notice tone="alarm">
-          {data.unreadable.length === 1 ? "One file" : `${data.unreadable.length} files`} in the entries folder can't be read and{" "}
-          {data.unreadable.length === 1 ? "is" : "are"} left untouched: {data.unreadable.map((u) => u.fileName).join(", ")}.
+          {damaged.length === 1 ? "One file" : `${damaged.length} files`} in the entries folder can't be read and{" "}
+          {damaged.length === 1 ? "is" : "are"} left untouched: {damaged.map((u) => u.fileName).join(", ")}.
         </Notice>
       )}
     </div>
@@ -189,7 +219,8 @@ export function Journal({
       case "journal":
         return (
           <Timeline
-            entries={entries}
+            entries={inCategory(entries, category)}
+            categoryPicker={categories.length > 0 && <CategorySelect entries={entries} categories={categories} value={category} onChange={setCategory} />}
             loading={data === null && !loadError}
             filter={filter}
             onFilter={setFilter}
@@ -262,7 +293,8 @@ export function Journal({
               </li>
             ))}
           </ul>
-          <div className="mt-auto flex flex-col gap-1">
+          {categories.length > 0 && <CategoryList entries={entries} categories={categories} value={category} active={view === "journal"} onChange={showCategory} />}
+          <div className="mt-auto flex shrink-0 flex-col gap-1 pt-3">
             <button type="button" onClick={onOpenSettings} aria-label="Security" title="Security" className={`${railItem} text-quiet hover:bg-sheet hover:text-ink`}>
               <IconShield />
               <span className="hidden lg:inline">Security</span>
@@ -304,6 +336,8 @@ export function Journal({
                   media={media}
                   entry={open.entry}
                   newDay={open.newDay}
+                  newCategory={open.newCategory}
+                  categories={categories.map((c) => c.name)}
                   tagSuggestions={suggestions}
                   focusMode={focusMode}
                   onToggleFocus={() => setFocusMode((f) => !f)}

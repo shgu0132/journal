@@ -112,7 +112,42 @@ async function walk(url: string, name: string, viewport: { width: number; height
 
     await page.getByRole("radio", { name: "Bookmarked" }).click();
     check((await page.getByRole("button", { name: /Slow Sunday|A hard meeting|Leaving/ }).count()) === 1, "the bookmark filter shows one entry");
-    await page.getByRole("radio", { name: "All entries" }).click();
+    await page.getByRole("radio", { name: "All", exact: true }).click();
+
+    // Categories: name one, cancel one, file another entry by picking it, then show only those.
+    const narrow = viewport.width < 768;
+    const back = async () => narrow && (await page.getByRole("button", { name: "Entries" }).click());
+    await page.getByRole("button", { name: /A hard meeting/ }).click();
+    const field = page.getByLabel("Category", { exact: true });
+    await field.selectOption("New category…");
+    await page.keyboard.type("Oops");
+    await page.keyboard.press("Escape");
+    check((await field.inputValue()) === "", "a category name can be cancelled");
+    await field.selectOption("New category…");
+    await page.keyboard.type("Self-care");
+    await page.keyboard.press("Enter");
+    check((await field.locator("option:checked").textContent()) === "Self-care", "a new category is chosen for the entry");
+    await shot("category-field");
+    await page.waitForTimeout(1500); // autosave
+    await page.getByText("Saved").waitFor();
+    await back();
+    await page.getByRole("button", { name: /Leaving the phone/ }).click();
+    await field.selectOption("Self-care");
+    await page.waitForTimeout(1500);
+    await page.getByText("Saved").waitFor();
+    await back();
+    const showOnly = async (name: string) =>
+      viewport.width >= 1024
+        ? page.getByRole("region", { name: "Categories" }).getByRole("button", { name }).click()
+        : page.getByLabel("Show category").selectOption({ label: (await page.getByLabel("Show category").locator("option").allTextContents()).find((t) => t.startsWith(name))! });
+    await showOnly("Self-care");
+    check((await page.getByRole("button", { name: /Slow Sunday|A hard meeting|Leaving/ }).count()) === 2, "choosing a category shows only its entries");
+    await shot("category");
+    await page.getByRole("button", { name: "New entry" }).filter({ visible: true }).first().click();
+    check((await field.locator("option:checked").textContent()) === "Self-care", "a new entry starts in the category being shown");
+    await back();
+    await showOnly("All entries");
+    check((await page.getByRole("button", { name: /Slow Sunday|A hard meeting|Leaving/ }).count()) === 3, "all entries come back");
 
     await page.getByRole("button", { name: "Calendar" }).first().click();
     // Early in a month some of these days belong to the previous one.

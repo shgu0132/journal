@@ -36,6 +36,7 @@ export function OpenJournal({
   platform,
   session,
   fs,
+  updateReady,
   autoLockMinutes,
   onAutoLockChange,
   onLock,
@@ -44,6 +45,7 @@ export function OpenJournal({
   platform: Platform;
   session: UnlockedVault;
   fs: VaultFs;
+  updateReady: boolean;
   autoLockMinutes: number;
   onAutoLockChange: (m: number) => void;
   onLock: () => void;
@@ -95,7 +97,7 @@ export function OpenJournal({
   }
   return (
     <PhotoProvider cache={photos}>
-      <Journal store={store} media={photos.store} vaultId={session.header.vaultId} otherDevices={others} onLock={onLock} onOpenSettings={() => setView("settings")} />
+      <Journal store={store} media={photos.store} vaultId={session.header.vaultId} otherDevices={others} updateReady={updateReady} onLock={onLock} onOpenSettings={() => setView("settings")} />
     </PhotoProvider>
   );
 }

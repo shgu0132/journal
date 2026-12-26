@@ -69,8 +69,9 @@ export function EntryRow({
           )}
         </span>
         <span className="mt-0.5 line-clamp-2 text-step--1 text-quiet">{text}</span>
-        {(entry.tags.length > 0 || entry.location) && (
+        {(entry.category || entry.tags.length > 0 || entry.location) && (
           <span className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 text-step--1 text-quiet">
+            {entry.category && <span className="max-w-full truncate font-medium">{entry.category}</span>}
             {entry.tags.slice(0, 4).map((t) => (
               <span key={t}>#{t}</span>
             ))}

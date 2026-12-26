@@ -4,6 +4,7 @@ import { EntryConflictError, type EntryStore, type MediaStore } from "@journal/v
 import { onBeforeLock } from "../state/pending-saves.ts";
 import { Button, Notice } from "../ui/controls.tsx";
 import { IconBack, IconBookmark, IconCollapse, IconExpand, IconPlace, IconTrash } from "../ui/icons.tsx";
+import { CategoryPicker } from "./CategoryPicker.tsx";
 import { dayKey, dayKeyToIso } from "./dates.ts";
 import { docToText, wordCount } from "./doc.ts";
 import { MoodPicker } from "./Mood.tsx";
@@ -20,14 +21,15 @@ interface Draft {
   day: string;
   bookmarked: boolean;
   tags: string[];
+  category: string;
   mood: Mood | undefined;
   place: string;
 }
 
-const draftOf = (e: Entry | null, day: string): Draft =>
+const draftOf = (e: Entry | null, day: string, category = ""): Draft =>
   e
-    ? { title: e.title, body: e.body, day: dayKey(e.entryDate), bookmarked: e.bookmarked, tags: e.tags, mood: e.mood, place: e.location?.label ?? "" }
-    : { title: "", body: { type: "doc", content: [{ type: "paragraph" }] }, day, bookmarked: false, tags: [], mood: undefined, place: "" };
+    ? { title: e.title, body: e.body, day: dayKey(e.entryDate), bookmarked: e.bookmarked, tags: e.tags, category: e.category ?? "", mood: e.mood, place: e.location?.label ?? "" }
+    : { title: "", body: { type: "doc", content: [{ type: "paragraph" }] }, day, bookmarked: false, tags: [], category, mood: undefined, place: "" };
 
 const fieldsOf = (d: Draft) => ({
   title: d.title,
@@ -35,13 +37,15 @@ const fieldsOf = (d: Draft) => ({
   entryDate: dayKeyToIso(d.day),
   bookmarked: d.bookmarked,
   tags: d.tags,
+  ...(d.category ? { category: d.category } : {}),
   ...(d.mood ? { mood: d.mood } : {}),
   ...(d.place.trim() ? { location: { label: d.place.trim().slice(0, 200) } } : {}),
 });
 
-/** Apply the draft to an entry, dropping mood/location when cleared. */
+/** Apply the draft to an entry, dropping category, mood and location when cleared. */
 function merge(base: Entry, d: Draft): Entry {
   const next: Entry = { ...base, ...fieldsOf(d) };
+  if (!d.category) delete next.category;
   if (!d.mood) delete next.mood;
   if (!d.place.trim()) delete next.location;
   return next;
@@ -66,6 +70,8 @@ export function EntryEditor({
   media,
   entry,
   newDay,
+  newCategory,
+  categories,
   tagSuggestions,
   focusMode,
   onToggleFocus,
@@ -78,6 +84,9 @@ export function EntryEditor({
   media: MediaStore;
   entry: Entry | null;
   newDay: string;
+  /** Category a new entry starts in, or "". */
+  newCategory: string;
+  categories: string[];
   tagSuggestions: string[];
   focusMode: boolean;
   onToggleFocus: () => void;
@@ -87,7 +96,7 @@ export function EntryEditor({
   onParked: () => void;
   onBack: () => void;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => draftOf(entry, newDay));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(entry, newDay, newCategory));
   const [state, setState] = useState<SaveState>({ kind: "idle" });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [promptSkip, setPromptSkip] = useState(0);
@@ -440,6 +449,7 @@ export function EntryEditor({
         </div>
 
         <section aria-label="About this entry" className="mt-12 flex flex-col gap-6 border-t border-hair pt-6">
+          <CategoryPicker value={draft.category} categories={categories} onChange={(category) => edit({ category })} />
           <MoodPicker value={draft.mood} onChange={(mood) => edit({ mood })} />
           <TagInput value={draft.tags} onChange={(tags) => edit({ tags })} suggestions={tagSuggestions} />
           <label className="flex flex-col gap-1.5">

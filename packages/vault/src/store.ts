@@ -1,5 +1,5 @@
-import { photosIn, type Entry } from "@journal/shared";
-import { EntryFileError, decryptEntry, encryptEntry } from "./entry-file.ts";
+import { schemaFor, type Entry } from "@journal/shared";
+import { EntryFileError, NewerEntryError, decryptEntry, encryptEntry } from "./entry-file.ts";
 import { classifyEntryFileName, entryFileName } from "./filenames.ts";
 import { ENTRIES_DIR, ENTRY_EXT, type VaultFs } from "./fs.ts";
 import type { UnlockedVault } from "./header.ts";
@@ -16,7 +16,7 @@ import type { UnlockedVault } from "./header.ts";
  * ------------------------------------------------------------------------- */
 
 export type NewEntry = Pick<Entry, "title" | "body" | "entryDate"> &
-  Partial<Pick<Entry, "bookmarked" | "tags" | "mood" | "location">>;
+  Partial<Pick<Entry, "bookmarked" | "tags" | "category" | "mood" | "location">>;
 
 export interface Conflict {
   id: string;
@@ -29,6 +29,8 @@ export interface Conflict {
 export interface Unreadable {
   fileName: string;
   reason: string;
+  /** Not damaged: it needs a newer version of the app. */
+  newer: boolean;
 }
 
 export interface LoadResult {
@@ -62,7 +64,7 @@ export interface EntryStore {
    */
   keepAsCopy(entry: Entry): Promise<void>;
   /** Keep `winner` (any of the versions, or a merge) and delete the conflict copies. */
-  resolveConflict(conflict: Conflict, winner: Pick<Entry, "title" | "body" | "entryDate" | "bookmarked" | "tags" | "mood" | "location">): Promise<Entry>;
+  resolveConflict(conflict: Conflict, winner: Pick<Entry, "title" | "body" | "entryDate" | "bookmarked" | "tags" | "category" | "mood" | "location">): Promise<Entry>;
 }
 
 const path = (name: string) => `${ENTRIES_DIR}/${name}`;
@@ -85,7 +87,7 @@ export class FileEntryStore implements EntryStore {
   }
 
   private async write(entry: Entry): Promise<void> {
-    entry.schema = photosIn(entry.body).length > 0 ? 2 : 1;
+    entry.schema = schemaFor(entry);
     await this.fs.writeTextAtomic(path(entryFileName(entry.id)), await encryptEntry(this.vault, entry));
   }
 
@@ -104,7 +106,7 @@ export class FileEntryStore implements EntryStore {
           if (kind.kind === "entry") entries.set(kind.id, entry);
           else copies.set(kind.id, [...(copies.get(kind.id) ?? []), { fileName, entry }]);
         } catch (e) {
-          unreadable.push({ fileName, reason: e instanceof EntryFileError ? e.message : "Can't be decrypted" });
+          unreadable.push({ fileName, reason: e instanceof EntryFileError ? e.message : "Can't be decrypted", newer: e instanceof NewerEntryError });
         }
       }),
     );
@@ -141,6 +143,7 @@ export class FileEntryStore implements EntryStore {
       version: 1,
       bookmarked: input.bookmarked ?? false,
       tags: input.tags ?? [],
+      ...(input.category ? { category: input.category } : {}),
       ...(input.mood ? { mood: input.mood } : {}),
       ...(input.location ? { location: input.location } : {}),
     };
@@ -166,7 +169,7 @@ export class FileEntryStore implements EntryStore {
   async keepAsCopy(entry: Entry): Promise<void> {
     entryFileName(entry.id); // validates the id
     const stamp = this.now().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "z").toLowerCase();
-    const copy: Entry = { ...entry, schema: photosIn(entry.body).length > 0 ? 2 : 1, updatedAt: this.now().toISOString() };
+    const copy: Entry = { ...entry, schema: schemaFor(entry), updatedAt: this.now().toISOString() };
     await this.fs.writeTextAtomic(path(`${entry.id}-unsaved-${stamp}${ENTRY_EXT}`), await encryptEntry(this.vault, copy));
   }
 
@@ -185,8 +188,10 @@ export class FileEntryStore implements EntryStore {
       updatedAt: this.now().toISOString(),
       version: Math.max(...all.map((e) => e.version)) + 1,
     };
+    delete resolved.category;
     delete resolved.mood;
     delete resolved.location;
+    if (winner.category) resolved.category = winner.category;
     if (winner.mood) resolved.mood = winner.mood;
     if (winner.location) resolved.location = winner.location;
     await this.write(resolved);

@@ -111,6 +111,31 @@ export async function webSmoke(): Promise<void> {
     check(workers.some((w) => w.includes("argon2.worker")), "the password is stretched in a worker, under the server's CSP");
     check(errors.length === 0, `no console errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 
+    // A newer version on the server: an open tab offers it, and gets it by locking.
+    const swap = (s: string) => s.replace(/\/assets\/index-[\w-]+\.js/, "/assets/index-NEWER.js");
+    let served = false;
+    await page.route(/\/$/, async (r) => {
+      const res = await r.fetch();
+      await r.fulfill({ response: res, body: swap(await res.text()) });
+    });
+    const script = await page.evaluate(() => document.querySelector<HTMLScriptElement>("script[src]")!.src);
+    await page.route("**/assets/index-NEWER.js", async (r) => (served ? r.fulfill({ response: await r.fetch({ url: script }) }) : r.fulfill({ status: 404 })));
+    const comeBack = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await comeBack();
+    await page.waitForTimeout(800);
+    check((await page.getByText("A new version of Journal is ready").count()) === 0, "a new version the server can't deliver yet is ignored");
+    served = true;
+    await comeBack();
+    await page.getByText("A new version of Journal is ready").waitFor();
+    await page.getByRole("button", { name: "Lock and update" }).click();
+    await page.waitForFunction(() => !!document.querySelector("script[src*='index-NEWER']"));
+    await page.getByLabel("Password").waitFor();
+    let loads = 0;
+    page.on("load", () => loads++);
+    await comeBack();
+    await page.waitForTimeout(800);
+    check(loads === 0, "an open tab moves to the new version once, when it locks");
+
     // The desktop key still opens the vault and sees the browser's entry.
     const header = await readVaultHeader(fs);
     const again = await unlockWithYubiKey(header, PASSWORD, desktopKey, desktopSlots);

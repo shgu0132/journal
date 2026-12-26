@@ -6,6 +6,7 @@ import { CreateVault } from "./screens/CreateVault.tsx";
 import { Rekey, RecoveryUnlock, TotpGate, Unlock } from "./screens/Unlock.tsx";
 import { Welcome } from "./screens/Welcome.tsx";
 import { flushPendingSaves } from "./state/pending-saves.ts";
+import { useAppUpdate } from "./state/useAppUpdate.ts";
 import { useAutoLock } from "./state/useAutoLock.ts";
 
 /** Only the folder path and a preference are remembered; never keys or content. */
@@ -73,6 +74,7 @@ export function App() {
   }, [stage]);
 
   useAutoLock(hasSession, autoLock, lock);
+  const updateReady = useAppUpdate(platform, stage.name === "unlock" || stage.name === "welcome");
 
   // Don't leave keys in memory if the window is closed mid-session.
   useEffect(() => {
@@ -174,6 +176,7 @@ export function App() {
           platform={platform}
           session={stage.session}
           fs={stage.fs}
+          updateReady={updateReady}
           autoLockMinutes={autoLock}
           onAutoLockChange={(m) => {
             setAutoLock(m);

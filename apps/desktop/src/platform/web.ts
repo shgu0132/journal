@@ -1,5 +1,6 @@
 import type { Bytes } from "@journal/crypto";
 import type { VaultFs } from "@journal/vault";
+import { loadUpdate, updateReady } from "./app-version.ts";
 import { KeyError, type Platform } from "./types.ts";
 
 /*
@@ -80,6 +81,7 @@ export const webPlatform: Platform = {
   fido2RpId: rpId,
   supportsOtp: false,
   canReplaceKeys: false,
+  updates: { ready: updateReady, load: loadUpdate },
   canUseSlot: (s) => s.mode === "fido2-hmac-secret" && s.rpId === rpId,
 
   async pickFolder() {

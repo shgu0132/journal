@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Entry } from "@journal/shared";
 import { Button } from "../ui/controls.tsx";
 import { EntryRow } from "./EntryRow.tsx";
@@ -29,6 +30,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
 export function Timeline({
   entries,
   loading,
+  categoryPicker,
   filter,
   onFilter,
   openId,
@@ -37,6 +39,8 @@ export function Timeline({
 }: {
   entries: Entry[];
   loading: boolean;
+  /** Shown above the list where the side bar can't hold the categories. */
+  categoryPicker?: ReactNode;
   filter: TimelineFilter;
   onFilter: (f: TimelineFilter) => void;
   openId: string | null;
@@ -56,12 +60,13 @@ export function Timeline({
     <div>
       {entries.length > 0 && (
         <div className="px-5 pt-4 pb-1">
+          {categoryPicker}
           <Segmented
             label="Show"
             value={filter}
             onChange={onFilter}
             options={[
-              { value: "all", label: "All entries" },
+              { value: "all", label: "All" },
               { value: "bookmarked", label: "Bookmarked" },
             ]}
           />
@@ -78,7 +83,7 @@ export function Timeline({
         </div>
       )}
       {!loading && entries.length > 0 && shown.length === 0 && (
-        <p className="px-5 py-8 text-quiet">No bookmarks yet. Use the bookmark button on an entry to keep it here.</p>
+        <p className="px-5 py-8 text-quiet">No bookmarks here yet. Use the bookmark button on an entry to keep it here.</p>
       )}
       {groups.map((g) => (
         <section key={g.month} aria-label={g.month}>
